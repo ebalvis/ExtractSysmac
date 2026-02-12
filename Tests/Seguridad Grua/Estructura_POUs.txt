@@ -1,0 +1,285 @@
+﻿================================================================
+  ESTRUCTURA DE POUs
+  Generado: 12/02/2026 23:24:26
+================================================================
+
+  Total POUs: 8
+
+======================================================================
+  FC_SensorOK  [FUNCTION]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:5  VAR:2  RETURN:1
+  Codigo ST: 7 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  v_rawF                       REAL                                      Valor crudo convertido a REAL
+  v_margen                     REAL                                      Margen calculado en unidades crudas
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  RawValue                     INT                                       Lectura cruda del sensor
+  Raw_Min                      REAL                                      Valor crudo mínimo válido
+  Raw_Max                      REAL                                      Valor crudo máximo válido
+  Margen_Pct                   REAL                                      Margen permitido en porcentaje
+  SensorOK                     BOOL                                      Estado OK del sensor
+
+  RETURN
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  FC_SensorOK                  BOOL                                      
+
+======================================================================
+  FB_CrossCheckAndBlock  [FUNCTION_BLOCK]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:16  VAR:6
+  Codigo ST: 93 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  v_XchkFailLow                BOOL                                      Fallo cross-check nivel bajo (25T)
+  v_XchkFailMed                BOOL                                      Fallo cross-check nivel medio (75T)
+  v_XchkFailHigh               BOOL                                      Fallo cross-check nivel alto (125T)
+  v_XchkPending                BOOL                                      Error pendiente de confirmación
+  v_TmrCrossCheck              TON                                       Temporizador debounce cross-check
+  v_Debounce                   TIME                         IV=T#500ms   Tiempo de debounce (500 ms)
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  Enabled                      BOOL                                      
+  i_LIM_25T                    BOOL                                      Relé físico LIM-725 nivel 25T
+  i_LIM_75T                    BOOL                                      Relé físico LIM-725 nivel 75T
+  i_LIM_125T                   BOOL                                      Relé físico LIM-725 nivel 125T
+  i_Carga_Actual               REAL                                      Carga medida por sensor [T]
+  i_Sensor_Carga_OK            BOOL                                      Estado OK del sensor de carga
+  i_Porcentaje_SWL             REAL                                      Porcentaje de utilización SWL [%]
+  i_Alarma_Viento_50           BOOL                                      Alarma viento ≥50 km/h
+  i_Alarma_Viento_70           BOOL                                      Alarma viento ≥70 km/h
+  i_Angulo_Error               BOOL                                      Error de validación de ángulo
+  i_Config                     DUT_Crane_Config                          Configuración de umbrales y tolerancias
+  o_Bloqueo                    BOOL                                      Orden final de bloqueo de la grúa
+  o_Baliza_Sirena              BOOL                                      Activación baliza y sirena
+  o_CrossCheck_Error           BOOL                                      Error confirmado de cross-check
+  o_CrossCheck_Code            INT                                       Código de error de seguridad
+  o_Estado_Semaforo            INT                                       Estado del semáforo (0-3)
+
+======================================================================
+  FB_InputProcessing  [FUNCTION_BLOCK]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:6  VAR:2  VAR_EXTERNAL:1
+  Codigo ST: 75 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  v_tareStored                 REAL                         RET          Tara almacenada del ángulo
+  v_tareEdge                   R_TRIG                                    Detector de flanco tara
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  IN_Raw_Viento                INT                                       AI viento crudo
+  IN_Raw_Angulo                INT                                       AI ángulo crudo
+  IN_Raw_Carga                 INT                                       AI carga crudo
+  CMD_Tare_Angulo              BOOL                                      Comando tara ángulo desde HMI
+  Config                       DUT_Crane_Config                          Configuración general
+  Live                         DUT_Crane_Live                            Datos escalados y validados
+
+  VAR_EXTERNAL
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  CONST_PI                     REAL                                      
+
+======================================================================
+  FB_LCI_Safety  [FUNCTION_BLOCK]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:20  VAR:4
+  Codigo ST: 88 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  fb_Input                     FB_InputProcessing                        Procesado de entradas
+  fb_Load                      FB_LoadModel                              Modelo de carga
+  fb_WindAngle                 FB_WindAndAngleSafety                     Seguridad viento y ángulo
+  fb_Cross                     FB_CrossCheckAndBlock                     Núcleo de seguridad
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  Enabled                      BOOL                                      
+  i_Raw_Viento                 INT                                       AI viento crudo
+  i_Raw_Angulo                 INT                                       AI ángulo crudo
+  i_Raw_Carga                  INT                                       AI carga crudo
+  i_LIM_25T                    BOOL                                      Relé LIM 25T
+  i_LIM_75T                    BOOL                                      Relé LIM 75T
+  i_LIM_125T                   BOOL                                      Relé LIM 125T
+  i_PuntoControl_Angulo        BOOL                                      Punto control físico ángulo
+  i_CMD_Tare_Angulo            BOOL                                      Comando tara ángulo HMI
+  i_Config                     DUT_Crane_Config                          Configuración general
+  i_LoadTable                  ARRAY[0..19] OF DUT_LoadPoint              Tabla de carga
+  o_Bloqueo                    BOOL                                      Bloqueo final de seguridad
+  o_Baliza_Sirena              BOOL                                      Baliza y sirena
+  o_Viento_25kmh               BOOL                                      Alarma viento ≥25
+  o_Viento_50kmh               BOOL                                      Alarma viento ≥50
+  o_Viento_70kmh               BOOL                                      Alarma viento ≥70
+  o_LimiteCarga                BOOL                                      Alarma general carga
+  o_Angulo_Validado            BOOL                                      Ángulo validado
+  o_Estado_Semaforo            INT                                       Estado semáforo
+  o_Live                       DUT_Crane_Live                            Datos tiempo real
+
+======================================================================
+  FB_LoadModel  [FUNCTION_BLOCK]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:9  VAR:3
+  Codigo ST: 88 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  v_Idx                        INT                                       Índice de interpolación
+  v_Ratio                      REAL                                      Factor de interpolación lineal
+  v_NumPuntos                  INT                                       Número de puntos válidos de la tabla
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  Enabled                      BOOL                                      
+  i_Angulo_Radianes            REAL                                      Ángulo de la pluma [rad]
+  i_Carga_Actual               REAL                                      Carga actual medida [T]
+  i_Config                     DUT_Crane_Config                          Configuración de la grúa
+  i_LoadTable                  ARRAY[0..19] OF DUT_LoadPoint              Tabla de carga radio/SWL
+  o_Radio_Actual               REAL                                      Radio de trabajo [m]
+  o_Momento_Actual             REAL                                      Momento de carga [T·m]
+  o_SWL_Calculada              REAL                                      SWL interpolada [T]
+  o_Porcentaje_SWL             REAL                                      Porcentaje de utilización [%]
+
+======================================================================
+  FB_WindAndAngleSafety  [FUNCTION_BLOCK]
+----------------------------------------------------------------------
+  Variables: VAR_INPUT:11  VAR:6
+  Codigo ST: 54 lineas
+  Interfaz compilada: SI (.cxif2)
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  v_Viento25Latch              BOOL                                      Latch alarma viento 25 km/h
+  v_Viento50Latch              BOOL                                      Latch alarma viento 50 km/h
+  v_Viento70Latch              BOOL                                      Latch alarma viento 70 km/h
+  v_PtoCtrlEdge                R_TRIG                                    Detector de flanco punto control
+  v_AnguloValidado             BOOL                                      Resultado validación ángulo
+  v_AnguloError                BOOL                                      Error validación ángulo
+
+  VAR_INPUT
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  Enabled                      BOOL                                      
+  i_Viento_kmh                 REAL                                      Velocidad de viento [km/h]
+  i_Angulo_Grados              REAL                                      Ángulo de la pluma [°]
+  i_PuntoControl_Angulo        BOOL                                      Punto de control físico de ángulo
+  i_Param_AnguloRef            REAL                                      Ángulo de referencia PdC [°]
+  i_Param_TolAngulo            REAL                                      Tolerancia de validación [°]
+  o_Alarma_Viento_25           BOOL                                      Alarma viento ≥ 25 km/h
+  o_Alarma_Viento_50           BOOL                                      Alarma viento ≥ 50 km/h
+  o_Alarma_Viento_70           BOOL                                      Alarma viento ≥ 70 km/h
+  o_Angulo_Validado            BOOL                                      Ángulo validado en punto control
+  o_Angulo_Error               BOOL                                      Error de validación de ángulo
+
+======================================================================
+  Variables_Globales  [GLOBAL]
+----------------------------------------------------------------------
+  Variables: VAR:20
+  Codigo: (Ladder/FBD)
+----------------------------------------------------------------------
+
+  VAR_GLOBAL
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  AI_Viento_Raw                INT                                       Entrada analógica Canal 1 - Viento
+  AI_Angulo_Raw                INT                                       Entrada analógica Canal 2 - Ángulo
+  AI_Carga_Raw                 INT                                       Entrada analógica Canal 3 - Carga
+  DO_Alarma_Viento_25          BOOL                                      Salida: Indicación de viento nivel 1: pre-aviso a 25 km/h
+  DO_Alarma_Viento_70          BOOL                                      Salida: Parada por viento nivel 3: bloqueo total a 70 km/h
+  DO_Limite_Carga              BOOL                                      Salida: Corte de maniobra de elevación por sobrecarga
+  CONST_PI                     REAL                         IV=3.14159265358979 Constante PI
+  LoadTable                    ARRAY[0..19] OF DUT_LoadPoint RET          
+  DI_LIM_25T                   BOOL                                      Rele celula de carga dispara si peso >25T
+  DI_LIM_75T                   BOOL                                      Rele celula de carga dispara si peso >75T
+  DI_LIM_125T                  BOOL                                      Rele celula de carga dispara si peso >125T
+  CraneLive                    DUT_Crane_Live               RET          
+  DI_PuntoControl_Angulo       BOOL                                      Validación sensor ángulo: al activarse, el ángulo debe coincidir con valor conocido
+  DO_Baliza_Sirena             BOOL                                      Salida: Baliza/Sirena Pre-alarma viento
+  CraneConfig                  DUT_Crane_Config             RET          
+  CrossCheck_Status            DUT_CrossCheck_Status        RET          
+  bFirstRun                    BOOL                         RET IV=True  
+  CraneCMD                     DUT_Crane_CMD                             
+  Crane_IO_Status              DUT_Crane_IO_Status                       
+  DO_Alarma_Viento_50          BOOL                                      Salida: Indicación de viento nivel 1: pre-aviso a 50 km/h
+
+======================================================================
+  Main  [PROGRAM]
+----------------------------------------------------------------------
+  Variables: VAR:1  VAR_EXTERNAL:18
+  Secciones Ladder: Control, ConfigDefault, HMI_IO
+----------------------------------------------------------------------
+
+  VAR
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  Instance_FB_LCI_Safety       FB_LCI_Safety                             
+
+  VAR_EXTERNAL
+  ----------------------------------------------------------------------------------------------------
+  NOMBRE                       TIPO                         FLAGS        COMENTARIO
+  ----------------------------------------------------------------------------------------------------
+  bFirstRun                    BOOL                                      
+  CraneConfig                  DUT_Crane_Config                          
+  LoadTable                    ARRAY[0..19] OF DUT_LoadPoint              
+  CraneLive                    DUT_Crane_Live                            
+  AI_Angulo_Raw                INT                                       
+  AI_Carga_Raw                 INT                                       
+  AI_Viento_Raw                INT                                       
+  DI_LIM_75T                   BOOL                                      
+  DI_LIM_125T                  BOOL                                      
+  DI_LIM_25T                   BOOL                                      
+  DI_PuntoControl_Angulo       BOOL                                      
+  Crane_IO_Status              DUT_Crane_IO_Status                       
+  DO_Alarma_Viento_25          BOOL                                      
+  DO_Alarma_Viento_70          BOOL                                      
+  DO_Baliza_Sirena             BOOL                                      
+  DO_Limite_Carga              BOOL                                      
+  CraneCMD                     DUT_Crane_CMD                             
+  DO_Alarma_Viento_50          BOOL                                      
+

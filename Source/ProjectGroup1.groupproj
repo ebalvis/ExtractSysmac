@@ -1,0 +1,48 @@
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <PropertyGroup>
+        <ProjectGuid>{F75C78EB-B201-45FC-AE42-F691AD471264}</ProjectGuid>
+    </PropertyGroup>
+    <ItemGroup>
+        <Projects Include="ExtraerSysmacGUI.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="ExtraerSysmac.dproj">
+            <Dependencies/>
+        </Projects>
+    </ItemGroup>
+    <ProjectExtensions>
+        <Borland.Personality>Default.Personality.12</Borland.Personality>
+        <Borland.ProjectType/>
+        <BorlandProject>
+            <Default.Personality/>
+        </BorlandProject>
+    </ProjectExtensions>
+    <Target Name="ExtraerSysmacGUI">
+        <MSBuild Projects="ExtraerSysmacGUI.dproj"/>
+    </Target>
+    <Target Name="ExtraerSysmacGUI:Clean">
+        <MSBuild Projects="ExtraerSysmacGUI.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="ExtraerSysmacGUI:Make">
+        <MSBuild Projects="ExtraerSysmacGUI.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="ExtraerSysmac">
+        <MSBuild Projects="ExtraerSysmac.dproj"/>
+    </Target>
+    <Target Name="ExtraerSysmac:Clean">
+        <MSBuild Projects="ExtraerSysmac.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="ExtraerSysmac:Make">
+        <MSBuild Projects="ExtraerSysmac.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="Build">
+        <CallTarget Targets="ExtraerSysmacGUI;ExtraerSysmac"/>
+    </Target>
+    <Target Name="Clean">
+        <CallTarget Targets="ExtraerSysmacGUI:Clean;ExtraerSysmac:Clean"/>
+    </Target>
+    <Target Name="Make">
+        <CallTarget Targets="ExtraerSysmacGUI:Make;ExtraerSysmac:Make"/>
+    </Target>
+    <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
+</Project>

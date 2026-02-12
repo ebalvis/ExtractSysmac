@@ -1,0 +1,43 @@
+﻿================================================================
+  MAPA DE ENTRADAS / SALIDAS HARDWARE
+  Generado: 12/02/2026 23:24:26
+================================================================
+
+  Resumen:  3 DI | 4 DO | 3 AI | 0 AO | 2 MEM
+
+------------------------------------------------------------------------------------------------------------------------
+  DI  (Entrada Digital)
+------------------------------------------------------------------------------------------------------------------------
+  #    VARIABLE                     TIPO       DIRECCION HW                        COMENTARIO
+------------------------------------------------------------------------------------------------------------------------
+  0    DI_LIM_25T                   BOOL       Input_Bit_00                        Rele celula de carga dispara si peso >25T
+  1    DI_LIM_75T                   BOOL       Input_Bit_01                        Rele celula de carga dispara si peso >75T
+  2    DI_LIM_125T                  BOOL       Input_Bit_02                        Rele celula de carga dispara si peso >125T
+
+------------------------------------------------------------------------------------------------------------------------
+  DO  (Salida Digital)
+------------------------------------------------------------------------------------------------------------------------
+  #    VARIABLE                     TIPO       DIRECCION HW                        COMENTARIO
+------------------------------------------------------------------------------------------------------------------------
+  0    DO_Alarma_Viento_25          BOOL       Output_Bit_00                       Salida: Indicación de viento nivel 1: pre-aviso a 25 km/h
+  1    DO_Alarma_Viento_50          BOOL       Output_Bit_01                       Salida: Indicación de viento nivel 1: pre-aviso a 50 km/h
+  2    DO_Alarma_Viento_70          BOOL       Output_Bit_02                       Salida: Parada por viento nivel 3: bloqueo total a 70 km/h
+  4    DO_Baliza_Sirena             BOOL       Output_Bit_04                       Salida: Baliza/Sirena Pre-alarma viento
+
+------------------------------------------------------------------------------------------------------------------------
+  AI  (Entrada Analogica)
+------------------------------------------------------------------------------------------------------------------------
+  #    VARIABLE                     TIPO       DIRECCION HW                        COMENTARIO
+------------------------------------------------------------------------------------------------------------------------
+  1    AI_Viento_Raw                INT        Ch1 Analog Input Value              Entrada analógica Canal 1 - Viento
+  2    AI_Angulo_Raw                INT        Ch2 Analog Input Value              Entrada analógica Canal 2 - Ángulo
+  3    AI_Carga_Raw                 INT        Ch3 Analog Input Value              Entrada analógica Canal 3 - Carga
+
+------------------------------------------------------------------------------------------------------------------------
+  MEM (Variable CJ Mapeada)
+------------------------------------------------------------------------------------------------------------------------
+  #    VARIABLE                     TIPO       DIRECCION HW                        COMENTARIO
+------------------------------------------------------------------------------------------------------------------------
+  0    CraneLive                    DUT_Crane_Live %D0                                 
+  200  CrossCheck_Status            DUT_CrossCheck_Status %D200                               
+

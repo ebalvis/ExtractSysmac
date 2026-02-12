@@ -1,0 +1,32 @@
+﻿================================================================
+  CONFIGURACION DEL PLC
+  Generado: 12/02/2026 23:24:26
+================================================================
+
+  HARDWARE
+  --------
+  Modelo CPU:        NX1P2-9B24DT1
+  Firmware:          1.64
+  Version compilador: 2.0,6.4.3.0
+
+  RED
+  ---
+  Direccion IP:      192.168.88.31
+  Mascara subred:    255.255.255.0
+  Gateway:           EnumElement1
+
+  TAREA PRINCIPAL
+  ---------------
+  Periodo:           4000 us
+  Prioridad:         4
+  Sobretiempo:       Warning
+  Timeout:           10000 ms
+  Programa:          Main
+
+  PROYECTO
+  --------
+  Autor:             ebalvis
+  Fecha creacion:    2026-02-06T23:32:40
+  Ultima modific.:   2026-02-11T20:15:05
+  Idioma:            es-ES
+

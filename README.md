@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/25275232/README.md)
 # ExtraerSysmac
 
 **Extractor de proyectos Sysmac Studio (.smc2) a texto plano**
@@ -91,17 +90,121 @@ dcc64 ExtraerSysmac.dpr
 
 ### Modo consola
 
-```bash
-ExtraerSysmac.exe <archivo.smc2> [carpeta_salida]
+```
+ExtraerSysmac <archivo.smc2> [opciones]
 ```
 
 Si no se especifica carpeta de salida, los ficheros se generan en la misma carpeta del `.smc2`.
 
-**Ejemplo:**
+#### Opciones
+
+| Opción | Descripción |
+|--------|-------------|
+| `-o <carpeta>` | Carpeta de salida (defecto: misma del .smc2) |
+| `-no-csv` | No generar `Variables_Sysmac.csv` |
+| `-no-code` | No generar `Codigo_Fuente_Completo.txt` |
+| `-no-dut` | No generar `Estructuras_Datos.txt` |
+| `-no-io` | No generar `Mapa_IO_Hardware.txt/csv` |
+| `-no-pou` | No generar `Estructura_POUs.txt` |
+| `-no-fb` | No generar `Conexiones_FB.txt` |
+| `-no-plc` | No generar `Configuracion_PLC.txt` |
+| `-solo-csv` | Generar **solo** `Variables_Sysmac.csv` |
+| `-solo-code` | Generar **solo** `Codigo_Fuente_Completo.txt` |
+| `-solo-pou` | Generar **solo** `Estructura_POUs.txt` |
+| `-q` | Modo silencioso (solo errores y resumen final) |
+| `-h`, `--help` | Mostrar ayuda |
+
+Las opciones `-no-*` se pueden combinar entre sí. Las opciones `-solo-*` desactivan todos los demás ficheros.
+
+#### Ejemplos
 
 ```bash
-ExtraerSysmac.exe "C:\Proyectos\Seguridad_Grua.smc2"
-ExtraerSysmac.exe "C:\Proyectos\Seguridad_Grua.smc2" "C:\Salida\"
+# Extracción completa (todos los ficheros)
+ExtraerSysmac MiProyecto.smc2
+
+# Salida en otra carpeta
+ExtraerSysmac MiProyecto.smc2 -o C:\Documentacion
+
+# Solo el CSV de variables
+ExtraerSysmac MiProyecto.smc2 -solo-csv
+
+# Todo excepto mapa I/O y conexiones FB
+ExtraerSysmac MiProyecto.smc2 -no-io -no-fb
+
+# Código fuente en carpeta específica, sin log detallado
+ExtraerSysmac MiProyecto.smc2 -solo-code -o D:\Export -q
+```
+
+#### Salida típica
+
+```
+  ExtraerSysmac v2.1
+  Extractor de proyectos Sysmac Studio (.smc2)
+  Resolucion OEM determinista + Interfaces compiladas
+  =======================================================
+
+  Archivo:  Seguridad_Grua.smc2
+  Ruta:     C:\Proyectos\
+  Salida:   C:\Proyectos\
+
+  Fase 0: Leyendo metadatos del proyecto...
+    OEM: 36 entidades mapeadas
+    Interfaces compiladas (.cxif2): 6
+  Fase 1: Extrayendo datos...
+  Fase 2: Construyendo POUs...
+    VARS 43a65a73 -> Main (25 vars)
+    VARS 6e314df6 -> FB_InputProcessing (12 vars)
+    CODE f9beeca7 -> FB_InputProcessing (3420 chars)
+    ...
+  Generando ficheros de salida...
+    -> Variables_Sysmac.csv (48 variables)
+    -> Codigo_Fuente_Completo.txt (7 POUs)
+    -> Estructuras_Datos.txt (3 estructuras)
+    -> Mapa_IO_Hardware.txt (22 puntos)
+    -> Estructura_POUs.txt (7 POUs)
+    -> Conexiones_FB.txt (15 conexiones)
+    -> Configuracion_PLC.txt
+
+  ============================================================
+    EXTRACCION COMPLETADA
+  ============================================================
+
+    Variables:      48
+    POUs:           7
+    DUTs:           3
+    Puntos E/S:     22
+    Conexiones FB:  15
+    Interfaces:     6
+    PLC:            NX1P2-9024DT1 1.49
+
+    Ficheros generados: 8
+      Variables_Sysmac.csv
+      Codigo_Fuente_Completo.txt
+      Estructuras_Datos.txt
+      Mapa_IO_Hardware.txt
+      Mapa_IO_Hardware.csv
+      Estructura_POUs.txt
+      Conexiones_FB.txt
+      Configuracion_PLC.txt
+
+    Tiempo: 0.34 segundos
+```
+
+#### Código de retorno
+
+| Código | Significado |
+|--------|-------------|
+| `0` | Extracción completada correctamente |
+| `1` | Error (archivo no encontrado, ZIP dañado, parámetro inválido) |
+
+Esto permite integrar `ExtraerSysmac` en scripts batch o pipelines CI/CD:
+
+```batch
+ExtraerSysmac %1 -solo-csv -q -o %OUTPUT_DIR%
+IF ERRORLEVEL 1 (
+    echo Error en la extraccion
+    exit /b 1
+)
 ```
 
 ---
