@@ -3,7 +3,7 @@ unit uSysmacExtractor;
 interface
 
 uses
-  SysUtils, StrUtils, Classes, System.Zip, System.RegularExpressions, System.Generics.Collections, System.Generics.Defaults;
+  SysUtils, StrUtils, Classes, System.Zip, System.RegularExpressions, System.Generics.Collections, System.Generics.Defaults, System.JSON;
 
 type
   TLogCallback = reference to procedure(const Msg: string);
@@ -543,12 +543,108 @@ end;
 // EXTRAER LADDER JSON
 // ===========================================================================
 
+// Devuelve el valor string de un campo de un objeto JSON, '' si no existe.
+function JSONStr(Obj: TJSONObject; const Nombre: string): string;
+var
+  V: TJSONValue;
+begin
+  Result := '';
+  if Obj = nil then Exit;
+  V := Obj.GetValue(Nombre);
+  if V <> nil then
+    Result := V.Value;
+end;
+
+// Separa un texto que contiene uno o varios objetos JSON de nivel superior
+// concatenados (los .xml de codigo del NX5xx llevan varios), respetando las
+// llaves que aparezcan dentro de cadenas.
+procedure SepararObjetosJSON(const S: string; Lista: TStringList);
+var
+  I, Nivel, Inicio: Integer;
+  EnString, Escape: Boolean;
+  C: Char;
+begin
+  Nivel := 0;
+  Inicio := 0;
+  EnString := False;
+  Escape := False;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if EnString then
+    begin
+      if Escape then
+        Escape := False
+      else if C = '\' then
+        Escape := True
+      else if C = '"' then
+        EnString := False;
+    end
+    else
+    begin
+      case C of
+        '"': EnString := True;
+        '{':
+          begin
+            if Nivel = 0 then
+              Inicio := I;
+            Inc(Nivel);
+          end;
+        '}':
+          begin
+            if Nivel > 0 then
+            begin
+              Dec(Nivel);
+              if (Nivel = 0) and (Inicio > 0) then
+              begin
+                Lista.Add(Copy(S, Inicio, I - Inicio + 1));
+                Inicio := 0;
+              end;
+            end;
+          end;
+      end;
+    end;
+  end;
+end;
+
+// Recorre un array de pines (In/Out) de un FB y agrega cada PRM conectado.
+procedure AgregarPinesFB(Arr: TJSONArray; const Dir, FBName, FBVar, Seccion: string; Conexiones: TList<TFBConexion>);
+var
+  I: Integer;
+  PinObj: TJSONObject;
+  Conex: TFBConexion;
+  VarCon: string;
+begin
+  if Arr = nil then Exit;
+  for I := 0 to Arr.Count - 1 do
+  begin
+    if not (Arr.Items[I] is TJSONObject) then Continue;
+    PinObj := TJSONObject(Arr.Items[I]);
+    if not SameText(JSONStr(PinObj, '__type'), 'PRM') then Continue;
+    VarCon := JSONStr(PinObj, 'Var');
+    if VarCon = '' then Continue;  // pin sin conectar
+    Conex.NombreFB := FBName;
+    Conex.Instancia := FBVar;
+    Conex.SeccionOrigen := Seccion;
+    Conex.Direccion := Dir;
+    Conex.PinNombre := JSONStr(PinObj, 'Arg');
+    Conex.TipoPin := JSONStr(PinObj, 'Type');
+    Conex.VarConectada := VarCon;
+    Conexiones.Add(Conex);
+  end;
+end;
+
 procedure ExtraerLadderJSON(const AContenido: string; BloquesExtra: TStringList; Conexiones: TList<TFBConexion>; const SeccionNombre: string);
 var
-  M, MPrm: TMatch;
-  Texto, FBName, FBVar, BlkIn, BlkOut: string;
-  Conex: TFBConexion;
+  M: TMatch;
+  Texto, FBName, FBVar: string;
+  Objetos: TStringList;
+  K, J: Integer;
+  JV, ItemVal, CLsVal: TJSONValue;
+  CLs: TJSONArray;
+  FBObj: TJSONObject;
 begin
+  // 1) Codigo Structured Text embebido (InlineST): sigue por regex, funciona bien.
   M := TRegEx.Match(AContenido, '"__type"\s*:\s*"IST"[^}]*"TXT"\s*:\s*"([^"]*)"', [roSingleLine, roIgnoreCase]);
   while M.Success do
   begin
@@ -560,51 +656,40 @@ begin
     end;
     M := M.NextMatch;
   end;
-  M := TRegEx.Match(AContenido, '"__type"\s*:\s*"FB"[^}]*?"Name"\s*:\s*"([^"]*)"[^}]*?"Var"\s*:\s*"([^"]*)"', [roSingleLine, roIgnoreCase]);
-  while M.Success do
-  begin
-    if M.Groups.Count > 2 then
+
+  // 2) Conexiones de FB (Ladder/FBD): parseo JSON real. En el formato NX5xx cada
+  //    call list (CLs) contiene items FB con Name/Var y arrays In/Out de pines PRM.
+  Objetos := TStringList.Create;
+  try
+    SepararObjetosJSON(AContenido, Objetos);
+    for K := 0 to Objetos.Count - 1 do
     begin
-      FBName := M.Groups[1].Value;
-      FBVar := M.Groups[2].Value;
-      MPrm := TRegEx.Match(AContenido, '"In"\s*:\s*\[(.*?)\]', [roSingleLine]);
-      if MPrm.Success then
-      begin
-        BlkIn := MPrm.Groups[1].Value;
-        MPrm := TRegEx.Match(BlkIn, '"Arg"\s*:\s*"([^"]*)"[^}]*?"Type"\s*:\s*"([^"]*)"[^}]*?"Var"\s*:\s*"([^"]*)"', [roSingleLine]);
-        while MPrm.Success do
+      JV := TJSONObject.ParseJSONValue(Objetos[K]);
+      if JV = nil then Continue;
+      try
+        if not (JV is TJSONObject) then Continue;
+        CLsVal := TJSONObject(JV).GetValue('CLs');
+        if not (CLsVal is TJSONArray) then Continue;
+        CLs := TJSONArray(CLsVal);
+        for J := 0 to CLs.Count - 1 do
         begin
-          Conex.NombreFB := FBName;
-          Conex.Instancia := FBVar;
-          Conex.SeccionOrigen := SeccionNombre;
-          Conex.Direccion := 'IN';
-          Conex.PinNombre := MPrm.Groups[1].Value;
-          Conex.TipoPin := MPrm.Groups[2].Value;
-          Conex.VarConectada := MPrm.Groups[3].Value;
-          Conexiones.Add(Conex);
-          MPrm := MPrm.NextMatch;
+          ItemVal := CLs.Items[J];
+          if not (ItemVal is TJSONObject) then Continue;
+          FBObj := TJSONObject(ItemVal);
+          if not SameText(JSONStr(FBObj, '__type'), 'FB') then Continue;
+          FBName := JSONStr(FBObj, 'Name');
+          FBVar := JSONStr(FBObj, 'Var');
+          if FBObj.GetValue('In') is TJSONArray then
+            AgregarPinesFB(TJSONArray(FBObj.GetValue('In')), 'IN', FBName, FBVar, SeccionNombre, Conexiones);
+          if FBObj.GetValue('Out') is TJSONArray then
+            AgregarPinesFB(TJSONArray(FBObj.GetValue('Out')), 'OUT', FBName, FBVar, SeccionNombre, Conexiones);
         end;
-      end;
-      MPrm := TRegEx.Match(AContenido, '"Out"\s*:\s*\[(.*?)\]', [roSingleLine]);
-      if MPrm.Success then
-      begin
-        BlkOut := MPrm.Groups[1].Value;
-        MPrm := TRegEx.Match(BlkOut, '"Arg"\s*:\s*"([^"]*)"[^}]*?"Type"\s*:\s*"([^"]*)"[^}]*?"Var"\s*:\s*"([^"]*)"', [roSingleLine]);
-        while MPrm.Success do
-        begin
-          Conex.NombreFB := FBName;
-          Conex.Instancia := FBVar;
-          Conex.SeccionOrigen := SeccionNombre;
-          Conex.Direccion := 'OUT';
-          Conex.PinNombre := MPrm.Groups[1].Value;
-          Conex.TipoPin := MPrm.Groups[2].Value;
-          Conex.VarConectada := MPrm.Groups[3].Value;
-          Conexiones.Add(Conex);
-          MPrm := MPrm.NextMatch;
-        end;
+      finally
+        JV.Free;
       end;
     end;
-    M := M.NextMatch;
+  finally
+    Objetos.Free;
   end;
 end;
 
@@ -685,9 +770,25 @@ begin
   end;
   if ContainsText(Contenido, 'NexCpuEipTcpIp') then
   begin
-    M := TRegEx.Match(Contenido, 'IPAddressSettingIPAddress.*?<CurrentValue>([^<]+)</CurrentValue>', [roSingleLine, roIgnoreCase]);
-    if M.Success then
-      Config.IP := M.Groups[1].Value;
+    // El NX5xx tiene doble puerto: ...IPAddressSettingPort1IPAddress / Port2...
+    // Los modelos antiguos (NJ, NX1P) usan ...IPAddressSettingIPAddress (sin puerto).
+    // Se ignora ...IPAddressInternalSetting... (red interna del backplane).
+    M := TRegEx.Match(Contenido,
+      'IPAddressSetting(?:Port(\d+))?IPAddress>\s*<CurrentValue>([^<]*)</CurrentValue>',
+      [roSingleLine, roIgnoreCase]);
+    while M.Success do
+    begin
+      if Trim(M.Groups[2].Value) <> '' then
+      begin
+        if Config.IP <> '' then
+          Config.IP := Config.IP + ' / ';
+        if M.Groups[1].Value <> '' then
+          Config.IP := Config.IP + M.Groups[2].Value + ' (Port' + M.Groups[1].Value + ')'
+        else
+          Config.IP := Config.IP + M.Groups[2].Value;
+      end;
+      M := M.NextMatch;
+    end;
     M := TRegEx.Match(Contenido, 'SubnetMask.*?<CurrentValue>([^<]+)</CurrentValue>', [roSingleLine, roIgnoreCase]);
     if M.Success then
       Config.Mascara := M.Groups[1].Value;
