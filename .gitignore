@@ -80,3 +80,17 @@ __recovery/
 
 # Boss dependency manager vendor folder https://github.com/HashLoad/boss
 modules/
+
+# --- ExtraerSysmac: salidas generadas por el propio extractor ---
+# Directorio de salida por defecto de la app
+/Output/
+# Ficheros que el extractor regenera en cada ejecucion (ensucian el working tree).
+# Si algun dia quieres versionar un set concreto: git add -f <ruta>
+Codigo_Fuente_Completo.txt
+Conexiones_FB.txt
+Configuracion_PLC.txt
+Estructura_POUs.txt
+Estructuras_Datos.txt
+Mapa_IO_Hardware.txt
+Mapa_IO_Hardware.csv
+Variables_Sysmac.csv
