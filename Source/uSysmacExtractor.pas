@@ -12,6 +12,7 @@ type
 
   TVarSysmac = record
     Variable, Tipo, DireccionRaw, Puerto, RW, Comentario, Grupo, Scope: string;
+    POU, GUIDOrigen, ArchivoOrigen: string;
     Retentiva, ReadOnly: Boolean;
     ValorInicial: string;
     Orden: Integer;
@@ -26,6 +27,7 @@ type
 
   TPOUInfo = record
     Nombre, TipoPOU: string;
+    TipoRetorno: string;
     Variables: TArray<TPOUVar>;
     Codigo: string;
     Secciones: TArray<string>;
@@ -48,6 +50,7 @@ type
 
   TIOPoint = record
     Variable, Tipo: string;
+    POU, Scope, GUIDOrigen: string;
     Categoria: TIOCategoria;
     Bus, Ubicacion, Slot, CanalBit, DireccionFull, Comentario: string;
     OrdenFisico: Integer;
@@ -64,6 +67,13 @@ type
 
   TOEMEntry = record
     POUNombre, POUTipo, Rol, SeccionNombre: string;
+    Orden: Integer;
+  end;
+
+  TSeccionFuente = record
+    POU, Nombre, GUID, ArchivoOrigen, Lenguaje, Codigo: string;
+    Orden: Integer;
+    IndiceInline: Integer;
   end;
 
   TOpcionesExtraccion = record
@@ -75,6 +85,7 @@ type
     GenEstructuraPOUs: Boolean;
     GenConexionesFB: Boolean;
     GenConfigPLC: Boolean;
+    GenAnalisis: Boolean;
   end;
 
   TResultadoExtraccion = record
@@ -83,6 +94,8 @@ type
     Config: TPLCConfig;
     Exito: Boolean;
     MensajeError: string;
+    Avisos: TArray<string>;
+    Parcial: Boolean;
   end;
 
 function OpcionesTodas: TOpcionesExtraccion;
@@ -91,6 +104,8 @@ procedure ExtraerDatosSysmac(const ArchivoSmc2, CarpetaSalida: string; Opciones:
   TProgressCallback);
 
 implementation
+
+uses uSysmacAnalysis;
 
 // ===========================================================================
 // FUNCIONES AUXILIARES
@@ -123,31 +138,52 @@ begin
 end;
 
 function DecodificarXML(const S: string): string;
-begin
-  Result := S;
-  Result := StringReplace(Result, '&#xD;', '', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&#xA;', #10, [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&#x9;', #9, [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&gt;', '>', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&lt;', '<', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&amp;', '&', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&quot;', '"', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&apos;', '''', [rfReplaceAll, rfIgnoreCase]);
-  Result := StringReplace(Result, '&#13;', '', [rfReplaceAll]);
-  Result := StringReplace(Result, '&#10;', #10, [rfReplaceAll]);
-end;
+var
+  M: TMatch;
+  Posicion: Integer;
+  Texto: TStringBuilder;
 
-function DecodificarJSON(const S: string): string;
+    function DecodificarEntidad(const M: TMatch): string;
+    var
+      Entidad: string;
+      Valor: Integer;
+    begin
+      Entidad := M.Groups[1].Value;
+      if Entidad = 'amp' then Exit('&');
+      if Entidad = 'gt' then Exit('>');
+      if Entidad = 'lt' then Exit('<');
+      if Entidad = 'quot' then Exit('"');
+      if Entidad = 'apos' then Exit('''');
+      if (Length(Entidad) > 2) and CharInSet(Entidad[2], ['x', 'X']) then
+        Entidad := '$' + Copy(Entidad, 3, MaxInt)
+      else Entidad := Copy(Entidad, 2, MaxInt);
+      if not TryStrToInt(Entidad, Valor) or (Valor < 0) or (Valor > $10FFFF) or
+        ((Valor >= $D800) and (Valor <= $DFFF)) then Exit(M.Value);
+      if Valor <= $FFFF then Result := Char(Valor)
+      else
+      begin
+        Dec(Valor, $10000);
+        Result := Char($D800 + (Valor shr 10)) + Char($DC00 + (Valor and $3FF));
+      end;
+    end;
 begin
-  Result := S;
-  Result := StringReplace(Result, '\u000d\u000a', #13#10, [rfReplaceAll]);
-  Result := StringReplace(Result, '\u000d', #13, [rfReplaceAll]);
-  Result := StringReplace(Result, '\u000a', #10, [rfReplaceAll]);
-  Result := StringReplace(Result, '\r\n', #13#10, [rfReplaceAll]);
-  Result := StringReplace(Result, '\n', #10, [rfReplaceAll]);
-  Result := StringReplace(Result, '\t', #9, [rfReplaceAll]);
-  Result := StringReplace(Result, '\"', '"', [rfReplaceAll]);
-  Result := StringReplace(Result, '\\', '\', [rfReplaceAll]);
+  // Una sola pasada: &amp;quot; representa el texto literal &quot;.
+  Texto := TStringBuilder.Create;
+  try
+    Posicion := 1;
+    M := TRegEx.Match(S, '&(amp|gt|lt|quot|apos|#[xX][0-9A-Fa-f]+|#[0-9]+);');
+    while M.Success do
+    begin
+      Texto.Append(Copy(S, Posicion, M.Index - Posicion));
+      Texto.Append(DecodificarEntidad(M));
+      Posicion := M.Index + M.Length;
+      M := M.NextMatch;
+    end;
+    Texto.Append(Copy(S, Posicion, MaxInt));
+    Result := Texto.ToString;
+  finally
+    Texto.Free;
+  end;
 end;
 
 function DictGetDef(Dict: TDictionary<string, string>; const Key, DefVal: string): string;
@@ -257,7 +293,7 @@ end;
 
 function ExtraerGUIDDeFichero(const NombreArchivo: string): string;
 begin
-  Result := ChangeFileExt(ExtractFileName(NombreArchivo), '');
+  Result := LowerCase(ChangeFileExt(ExtractFileName(NombreArchivo), ''));
   if Pos('/', Result) > 0 then
     Result := Copy(Result, LastCharPos('/', Result) + 1, MaxInt);
 end;
@@ -276,6 +312,7 @@ begin
   Result.GenEstructuraPOUs := True;
   Result.GenConexionesFB := True;
   Result.GenConfigPLC := True;
+  Result.GenAnalisis := True;
 end;
 
 // ===========================================================================
@@ -285,96 +322,74 @@ end;
 procedure ParsearOEM(const Contenido: string; OEMMap: TDictionary<string, TOEMEntry>);
 var
   M: TMatch;
-  Attrs, Tipo, SubTipo, Nombre, ID: string;
-  Entry: TOEMEntry;
-  CurrentPOU, CurrentTipo: string;
-  InPOU: Boolean;
+  Tag, Attrs, Tipo, SubTipo, Nombre, ID: string;
+  Entry, Contexto: TOEMEntry;
+  Pilha: TList<TOEMEntry>;
+  Orden: Integer;
 begin
-  CurrentPOU := '';
-  CurrentTipo := '';
-  InPOU := False;
-  M := TRegEx.Match(Contenido, '<Entity\s+([^>]+?)/?>', [roSingleLine]);
+  Pilha := TList<TOEMEntry>.Create;
+  try
+  Contexto := Default(TOEMEntry);
+  Orden := 0;
+  M := TRegEx.Match(Contenido, '</?Entity\b[^>]*>', [roSingleLine]);
   while M.Success do
   begin
-    Attrs := M.Groups[1].Value;
-    Tipo := ExtraerAtributoXML(Attrs, 'type');
-    SubTipo := ExtraerAtributoXML(Attrs, 'subtype');
-    Nombre := ExtraerAtributoXML(Attrs, 'name');
-    ID := ExtraerAtributoXML(Attrs, 'id');
-    if ID = '' then
+    Tag := M.Value;
+    if StartsWithStr(Tag, '</') then
     begin
+      if Pilha.Count > 0 then
+      begin
+        Contexto := Pilha.Last;
+        Pilha.Delete(Pilha.Count - 1);
+      end;
       M := M.NextMatch;
       Continue;
     end;
-
-    if (Tipo = 'FunctionBlock') then
+    Pilha.Add(Contexto);
+    Attrs := Tag;
+    Tipo := ExtraerAtributoXML(Attrs, 'type');
+    SubTipo := ExtraerAtributoXML(Attrs, 'subtype');
+    Nombre := DecodificarXML(ExtraerAtributoXML(Attrs, 'name'));
+    ID := ExtraerAtributoXML(Attrs, 'id');
+    Entry := Default(TOEMEntry);
+    Entry.Orden := Orden;
+    Inc(Orden);
+    if (Tipo = 'FunctionBlock') or (Tipo = 'Function') or (Tipo = 'Program') then
     begin
-      CurrentPOU := Nombre;
-      CurrentTipo := 'FUNCTION_BLOCK';
-      InPOU := True;
-    end
-    else if (Tipo = 'Function') then
-    begin
-      CurrentPOU := Nombre;
-      CurrentTipo := 'FUNCTION';
-      InPOU := True;
-    end
-    else if (Tipo = 'Program') then
-    begin
-      CurrentPOU := Nombre;
-      CurrentTipo := 'PROGRAM';
-      InPOU := True;
+      Contexto.POUNombre := Nombre;
+      if Tipo = 'FunctionBlock' then Contexto.POUTipo := 'FUNCTION_BLOCK'
+      else if Tipo = 'Function' then Contexto.POUTipo := 'FUNCTION'
+      else Contexto.POUTipo := 'PROGRAM';
+      Entry.POUNombre := Contexto.POUNombre;
+      Entry.POUTipo := Contexto.POUTipo;
+      Entry.Rol := 'POU';
     end
     else if (Tipo = 'Variables') then
     begin
       if ContainsText(SubTipo, 'Global') then
       begin
-        Entry.POUNombre := 'Variables_Globales';
+        Entry.POUNombre := Nombre;
+        if Entry.POUNombre = '' then Entry.POUNombre := 'Variables_Globales';
         Entry.POUTipo := 'GLOBAL';
         Entry.Rol := 'VARS';
-        Entry.SeccionNombre := '';
-        OEMMap.AddOrSetValue(ID, Entry);
       end
-      else if InPOU then
+      else if Contexto.POUNombre <> '' then
       begin
-        Entry.POUNombre := CurrentPOU;
-        Entry.POUTipo := CurrentTipo;
+        Entry.POUNombre := Contexto.POUNombre;
+        Entry.POUTipo := Contexto.POUTipo;
         Entry.Rol := 'VARS';
-        Entry.SeccionNombre := '';
-        OEMMap.AddOrSetValue(ID, Entry);
       end;
     end
-    else if (Tipo = 'PouBody') then
+    else if (Tipo = 'PouBody') or (Tipo = 'PouBodySourceHolder') or (Tipo = 'Inline') then
     begin
-      if InPOU then
+      if Contexto.POUNombre <> '' then
       begin
-        Entry.POUNombre := CurrentPOU;
-        Entry.POUTipo := CurrentTipo;
-        Entry.Rol := 'CODE';
+        Entry.POUNombre := Contexto.POUNombre;
+        Entry.POUTipo := Contexto.POUTipo;
+        if Tipo = 'PouBody' then Entry.Rol := 'CODE'
+        else if Tipo = 'Inline' then Entry.Rol := 'INLINE'
+        else Entry.Rol := 'SOURCE';
         Entry.SeccionNombre := Nombre;
-        OEMMap.AddOrSetValue(ID, Entry);
-      end;
-    end
-    else if (Tipo = 'PouBodySourceHolder') then
-    begin
-      if InPOU then
-      begin
-        Entry.POUNombre := CurrentPOU;
-        Entry.POUTipo := CurrentTipo;
-        Entry.Rol := 'SOURCE';
-        Entry.SeccionNombre := '';
-        OEMMap.AddOrSetValue(ID, Entry);
-      end;
-    end
-    else if (Tipo = 'Inline') then
-    begin
-      if InPOU then
-      begin
-        Entry.POUNombre := CurrentPOU;
-        Entry.POUTipo := CurrentTipo;
-        Entry.Rol := 'INLINE';
-        Entry.SeccionNombre := '';
-        OEMMap.AddOrSetValue(ID, Entry);
       end;
     end
     else if (Tipo = 'DataType') then
@@ -382,18 +397,24 @@ begin
       Entry.POUNombre := Nombre;
       Entry.POUTipo := 'DATATYPE';
       Entry.Rol := 'DATA';
-      Entry.SeccionNombre := '';
-      OEMMap.AddOrSetValue(ID, Entry);
     end
     else if (Tipo = 'NexTask') then
     begin
       Entry.POUNombre := Nombre;
       Entry.POUTipo := 'TASK';
       Entry.Rol := 'CONFIG';
-      Entry.SeccionNombre := '';
-      OEMMap.AddOrSetValue(ID, Entry);
+    end;
+    if (ID <> '') and (Entry.Rol <> '') then
+      OEMMap.AddOrSetValue(LowerCase(ID), Entry);
+    if EndsWithText(Tag, '/>') then
+    begin
+      Contexto := Pilha.Last;
+      Pilha.Delete(Pilha.Count - 1);
     end;
     M := M.NextMatch;
+  end;
+  finally
+    Pilha.Free;
   end;
 end;
 
@@ -409,11 +430,13 @@ var
   Datos: TDictionary<string, string>;
 begin
   Result := False;
+  VarRec := Default(TVarSysmac);
   Datos := TDictionary<string, string>.Create;
   Partes := TStringList.Create;
   try
     Partes.StrictDelimiter := True;
     Partes.Delimiter := #9;
+    Partes.QuoteChar := #0;
     Partes.DelimitedText := Linea;
     for I := 0 to Partes.Count - 1 do
     begin
@@ -482,6 +505,8 @@ begin
           ScopeActual := 'VAR_OUTPUT'
         else if ContainsText(Linea, 'VAR_EXTERNAL') then
           ScopeActual := 'VAR_EXTERNAL'
+        else if ContainsText(Linea, 'VAR_IN_OUT') then
+          ScopeActual := 'VAR_IN_OUT'
         else if ContainsText(Linea, 'VAR_GLOBAL') then
           ScopeActual := 'VAR_GLOBAL'
         else if ContainsText(Linea, 'RETURN') then
@@ -496,6 +521,7 @@ begin
           PV.Nombre := VR.Variable;
           PV.Tipo := VR.Tipo;
           PV.Scope := ScopeActual;
+          if (VR.Scope <> '') and (ScopeActual <> 'RETURN') then PV.Scope := VR.Scope;
           PV.Comentario := VR.Comentario;
           PV.Retentiva := VR.Retentiva;
           PV.ReadOnly := VR.ReadOnly;
@@ -519,21 +545,27 @@ function ExtraerCodigoSTTexto(const AContenido: string): string;
 var
   M: TMatch;
   SL: TStringList;
+  Texto: string;
 begin
   Result := '';
-  if not (ContainsText(AContenido, 'IF ') or ContainsText(AContenido, 'CASE ') or ContainsText(AContenido, ':=')) then
-    Exit;
   SL := TStringList.Create;
   try
-    M := TRegEx.Match(AContenido, '<Text>(.*?)</Text>', [roSingleLine, roIgnoreCase]);
+    M := TRegEx.Match(AContenido, '<(?:\w+:)?Text\b[^>]*>(.*?)</(?:\w+:)?Text>', [roSingleLine, roIgnoreCase]);
     while M.Success do
     begin
       if M.Groups.Count > 1 then
-        SL.Add(M.Groups[1].Value);
+      begin
+        Texto := M.Groups[1].Value;
+        if StartsWithStr(Texto, '<![CDATA[') and EndsWithText(Texto, ']]>') then
+          Texto := Copy(Texto, 10, Length(Texto) - 12)
+        else Texto := DecodificarXML(Texto);
+        Texto := StringReplace(Texto, #13#10, #10, [rfReplaceAll]);
+        Texto := StringReplace(Texto, #13, #10, [rfReplaceAll]);
+        SL.Add(Texto);
+      end;
       M := M.NextMatch;
     end;
-    if Length(SL.Text) > 50 then
-      Result := DecodificarXML(SL.Text);
+    Result := SL.Text;
   finally
     SL.Free;
   end;
@@ -605,6 +637,8 @@ begin
       end;
     end;
   end;
+  if (Nivel <> 0) or EnString then
+    raise EConvertError.Create('Objeto JSON incompleto en seccion Ladder/FBD');
 end;
 
 // Recorre un array de pines (In/Out) de un FB y agrega cada PRM conectado.
@@ -636,54 +670,55 @@ end;
 
 procedure ExtraerLadderJSON(const AContenido: string; BloquesExtra: TStringList; Conexiones: TList<TFBConexion>; const SeccionNombre: string);
 var
-  M: TMatch;
-  Texto, FBName, FBVar: string;
   Objetos: TStringList;
-  K, J: Integer;
-  JV, ItemVal, CLsVal: TJSONValue;
-  CLs: TJSONArray;
-  FBObj: TJSONObject;
-begin
-  // 1) Codigo Structured Text embebido (InlineST): sigue por regex, funciona bien.
-  M := TRegEx.Match(AContenido, '"__type"\s*:\s*"IST"[^}]*"TXT"\s*:\s*"([^"]*)"', [roSingleLine, roIgnoreCase]);
-  while M.Success do
+  K: Integer;
+  JV: TJSONValue;
+
+  procedure Visitar(Valor: TJSONValue);
+  var
+    Obj: TJSONObject;
+    Par: TJSONPair;
+    Item: TJSONValue;
+    Texto, FBName, FBVar: string;
   begin
-    if M.Groups.Count > 1 then
+    if Valor is TJSONObject then
     begin
-      Texto := DecodificarJSON(M.Groups[1].Value);
-      if Length(Texto) > 20 then
-        BloquesExtra.Add(Format('(* --- Seccion: %s (InlineST) --- *)' + sLineBreak + '%s', [SeccionNombre, Texto]));
-    end;
-    M := M.NextMatch;
+      Obj := TJSONObject(Valor);
+      if SameText(JSONStr(Obj, '__type'), 'IST') then
+      begin
+        Texto := JSONStr(Obj, 'TXT');
+        if Trim(Texto) <> '' then
+          BloquesExtra.Add(Format('(* --- Seccion: %s (InlineST) --- *)' + sLineBreak + '%s', [SeccionNombre, Texto]));
+      end;
+      if SameText(JSONStr(Obj, '__type'), 'FB') then
+      begin
+        FBName := JSONStr(Obj, 'Name');
+        FBVar := JSONStr(Obj, 'Var');
+        if Obj.GetValue('In') is TJSONArray then
+          AgregarPinesFB(TJSONArray(Obj.GetValue('In')), 'IN', FBName, FBVar, SeccionNombre, Conexiones);
+        if Obj.GetValue('Out') is TJSONArray then
+          AgregarPinesFB(TJSONArray(Obj.GetValue('Out')), 'OUT', FBName, FBVar, SeccionNombre, Conexiones);
+      end;
+      for Par in Obj do Visitar(Par.JsonValue);
+    end
+    else if Valor is TJSONArray then
+      for Item in TJSONArray(Valor) do Visitar(Item);
   end;
+begin
 
   // 2) Conexiones de FB (Ladder/FBD): parseo JSON real. En el formato NX5xx cada
   //    call list (CLs) contiene items FB con Name/Var y arrays In/Out de pines PRM.
   Objetos := TStringList.Create;
   try
     SepararObjetosJSON(AContenido, Objetos);
+    if Objetos.Count = 0 then
+      raise EConvertError.Create('No se encontraron objetos JSON completos');
     for K := 0 to Objetos.Count - 1 do
     begin
       JV := TJSONObject.ParseJSONValue(Objetos[K]);
-      if JV = nil then Continue;
+      if JV = nil then raise EConvertError.Create('Seccion Ladder/FBD con JSON invalido');
       try
-        if not (JV is TJSONObject) then Continue;
-        CLsVal := TJSONObject(JV).GetValue('CLs');
-        if not (CLsVal is TJSONArray) then Continue;
-        CLs := TJSONArray(CLsVal);
-        for J := 0 to CLs.Count - 1 do
-        begin
-          ItemVal := CLs.Items[J];
-          if not (ItemVal is TJSONObject) then Continue;
-          FBObj := TJSONObject(ItemVal);
-          if not SameText(JSONStr(FBObj, '__type'), 'FB') then Continue;
-          FBName := JSONStr(FBObj, 'Name');
-          FBVar := JSONStr(FBObj, 'Var');
-          if FBObj.GetValue('In') is TJSONArray then
-            AgregarPinesFB(TJSONArray(FBObj.GetValue('In')), 'IN', FBName, FBVar, SeccionNombre, Conexiones);
-          if FBObj.GetValue('Out') is TJSONArray then
-            AgregarPinesFB(TJSONArray(FBObj.GetValue('Out')), 'OUT', FBName, FBVar, SeccionNombre, Conexiones);
-        end;
+        Visitar(JV);
       finally
         JV.Free;
       end;
@@ -899,11 +934,15 @@ var
   P, P2: Integer;
 begin
   Result := False;
+  IO := Default(TIOPoint);
   Dir := V.DireccionRaw;
   if Dir = '' then
     Exit;
   IO.Variable := V.Variable;
   IO.Tipo := V.Tipo;
+  IO.POU := V.POU;
+  IO.Scope := V.Scope;
+  IO.GUIDOrigen := V.GUIDOrigen;
   IO.DireccionFull := Dir;
   IO.Comentario := V.Comentario;
   if ContainsText(Dir, 'BuiltInIO://') then
@@ -994,10 +1033,9 @@ function GenerarDeclaraciones(const Vars: TArray<TPOUVar>): string;
 var
   SL: TStringList;
   ScopeActual: string;
-  I, Idx: Integer;
+  I: Integer;
   PV: TPOUVar;
   Linea, ScopeHeader: string;
-  HayRetentiva: Boolean;
 begin
   SL := TStringList.Create;
   try
@@ -1005,29 +1043,16 @@ begin
     for I := 0 to Length(Vars) - 1 do
     begin
       PV := Vars[I];
+      if PV.Scope = 'RETURN' then Continue;
       if PV.ReadOnly and SameText(PV.Nombre, 'EN') then
         Continue;
-      if PV.Scope <> ScopeActual then
+      ScopeHeader := PV.Scope;
+      if PV.Retentiva then ScopeHeader := ScopeHeader + ' RETAIN';
+      if ScopeHeader <> ScopeActual then
       begin
         if ScopeActual <> '' then
           SL.Add('END_VAR');
-        ScopeActual := PV.Scope;
-        HayRetentiva := False;
-        if ScopeActual = 'VAR' then
-          for Idx := I to Length(Vars) - 1 do
-          begin
-            if Vars[Idx].Scope <> ScopeActual then
-              Break;
-            if Vars[Idx].Retentiva then
-            begin
-              HayRetentiva := True;
-              Break;
-            end;
-          end;
-        if HayRetentiva then
-          ScopeHeader := ScopeActual + ' RETAIN'
-        else
-          ScopeHeader := ScopeActual;
+        ScopeActual := ScopeHeader;
         SL.Add(ScopeHeader);
       end;
       Linea := Format('    %-28s : %s', [PV.Nombre, PV.Tipo]);
@@ -1059,12 +1084,12 @@ begin
   SL := TStringList.Create;
   try
     SL.WriteBOM := True;
-    SL.Add('Variable;Tipo;Puerto;RW;Comentario;DireccionHW;Scope;Retentiva;ValorInicial');
+    SL.Add('Variable;Tipo;Puerto;RW;Comentario;DireccionHW;Scope;Retentiva;ValorInicial;POU;GUIDOrigen');
     for I := 0 to Variables.Count - 1 do
     begin
       V := Variables[I];
-      SL.Add(Format('%s;%s;%s;%s;%s;%s;%s;%s;%s', [EscaparCSV(V.Variable), EscaparCSV(V.Tipo), EscaparCSV(V.Puerto), V.RW, EscaparCSV(V.Comentario), EscaparCSV(V.DireccionRaw), V.Scope,
-        IfThen(V.Retentiva, 'SI', ''), EscaparCSV(V.ValorInicial)]));
+      SL.Add(Format('%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s', [EscaparCSV(V.Variable), EscaparCSV(V.Tipo), EscaparCSV(V.Puerto), V.RW, EscaparCSV(V.Comentario), EscaparCSV(V.DireccionRaw), V.Scope,
+        IfThen(V.Retentiva, 'SI', ''), EscaparCSV(V.ValorInicial), EscaparCSV(V.POU), EscaparCSV(V.GUIDOrigen)]));
     end;
     SL.SaveToFile(NombreArchivo, TEncoding.UTF8);
     if Assigned(LogCB) then
@@ -1090,9 +1115,9 @@ begin
     SL.Add('================================================================');
     SL.Add('');
     SL.Add('================================================================');
-    SL.Add('  TABLA DE VARIABLES GLOBALES');
+    SL.Add('  DECLARACIONES DE VARIABLES POR POU Y AMBITO');
     SL.Add('================================================================');
-    SL.Add(Format('  %-28s %-30s %-8s %-30s %-10s %s', ['VARIABLE', 'TIPO', 'R/W', 'DIRECCION', 'SCOPE', 'COMENTARIO']));
+    SL.Add(Format('  %-28s %-28s %-30s %-8s %-30s %-10s %s', ['POU', 'VARIABLE', 'TIPO', 'R/W', 'DIRECCION', 'SCOPE', 'COMENTARIO']));
     SL.Add(StringOfChar('-', 150));
     for I := 0 to Variables.Count - 1 do
     begin
@@ -1102,7 +1127,7 @@ begin
         Flags := Flags + ' [RET]';
       if V.ValorInicial <> '' then
         Flags := Flags + ' IV=' + V.ValorInicial;
-      SL.Add(Format('  %-28s %-30s %-8s %-30s %-10s %s%s', [V.Variable, V.Tipo, V.RW, V.Puerto, V.Scope, V.Comentario, Flags]));
+      SL.Add(Format('  %-28s %-28s %-30s %-8s %-30s %-10s %s%s', [V.POU, V.Variable, V.Tipo, V.RW, V.Puerto, V.Scope, V.Comentario, Flags]));
     end;
     SL.Add('');
     SL.Add('================================================================');
@@ -1116,7 +1141,12 @@ begin
       SL.Add('');
       SL.Add(StringOfChar('=', 70));
       if POU.TipoPOU = 'FUNCTION' then
-        SL.Add('FUNCTION ' + POU.Nombre + ' : BOOL')
+      begin
+        if POU.TipoRetorno <> '' then
+          SL.Add('FUNCTION ' + POU.Nombre + ' : ' + POU.TipoRetorno)
+        else
+          SL.Add('FUNCTION ' + POU.Nombre + ' (* Tipo de retorno no disponible *)');
+      end
       else if POU.TipoPOU = 'FUNCTION_BLOCK' then
         SL.Add('FUNCTION_BLOCK ' + POU.Nombre)
       else if POU.TipoPOU = 'PROGRAM' then
@@ -1235,6 +1265,7 @@ begin
           Inc(ContMem);
       end;
     SL.Add(Format('  Resumen:  %d DI | %d DO | %d AI | %d AO | %d MEM', [ContDI, ContDO, ContAI, ContAO, ContMem]));
+    SL.Add('  Recuentos de declaraciones con direccion; distintas declaraciones pueden referirse al mismo punto fisico.');
     SL.Add('');
     IOPoints.Sort(TComparer<TIOPoint>.Construct(
       function(const A, B: TIOPoint): Integer
@@ -1244,6 +1275,8 @@ begin
           Result := CompareText(A.Ubicacion, B.Ubicacion);
         if Result = 0 then
           Result := A.OrdenFisico - B.OrdenFisico;
+        if Result = 0 then Result := CompareText(A.POU, B.POU);
+        if Result = 0 then Result := CompareText(A.Variable, B.Variable);
       end));
     CatActual := TIOCategoria(255);
     PrimerGrupo := True;
@@ -1262,7 +1295,7 @@ begin
         SL.Add(Format('  %-4s %-28s %-10s %-35s %s', ['#', 'VARIABLE', 'TIPO', 'DIRECCION HW', 'COMENTARIO']));
         SL.Add(StringOfChar('-', 120));
       end;
-      SL.Add(Format('  %-4d %-28s %-10s %-35s %s', [IO.OrdenFisico, IO.Variable, IO.Tipo, IO.CanalBit, IO.Comentario]));
+      SL.Add(Format('  %-4d %-28s %-10s %-35s %s [%s / %s]', [IO.OrdenFisico, IO.Variable, IO.Tipo, IO.CanalBit, IO.Comentario, IO.POU, IO.Scope]));
     end;
     SL.Add('');
     SL.SaveToFile(NombreArchivo, TEncoding.UTF8);
@@ -1282,12 +1315,12 @@ begin
   SL := TStringList.Create;
   try
     SL.WriteBOM := True;
-    SL.Add('Categoria;Variable;Tipo;Bus;Ubicacion;Slot;Canal_Bit;Direccion_Completa;Comentario');
+    SL.Add('Categoria;Variable;Tipo;Bus;Ubicacion;Slot;Canal_Bit;Direccion_Completa;Comentario;POU;Scope;GUIDOrigen');
     for I := 0 to IOPoints.Count - 1 do
     begin
       IO := IOPoints[I];
-      SL.Add(Format('%s;%s;%s;%s;%s;%s;%s;%s;%s', [NombreCategoriaCorto(IO.Categoria), EscaparCSV(IO.Variable), EscaparCSV(IO.Tipo), EscaparCSV(IO.Bus), EscaparCSV(IO.Ubicacion),
-        EscaparCSV(IO.Slot), EscaparCSV(IO.CanalBit), EscaparCSV(IO.DireccionFull), EscaparCSV(IO.Comentario)]));
+      SL.Add(Format('%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s;%s', [NombreCategoriaCorto(IO.Categoria), EscaparCSV(IO.Variable), EscaparCSV(IO.Tipo), EscaparCSV(IO.Bus), EscaparCSV(IO.Ubicacion),
+        EscaparCSV(IO.Slot), EscaparCSV(IO.CanalBit), EscaparCSV(IO.DireccionFull), EscaparCSV(IO.Comentario), EscaparCSV(IO.POU), EscaparCSV(IO.Scope), EscaparCSV(IO.GUIDOrigen)]));
     end;
     SL.SaveToFile(NombreArchivo, TEncoding.UTF8);
     if Assigned(LogCB) then
@@ -1505,33 +1538,59 @@ begin
     Inc(Result, 1);
 end;
 
-procedure EliminarDuplicados(Variables: TList<TVarSysmac>);
+procedure EliminarDuplicados(Variables: TList<TVarSysmac>; LogCB: TLogCallback);
 var
   Vistos: TDictionary<string, Integer>;
   I, IdxExist: Integer;
   Clave: string;
+  Unicas: TList<TVarSysmac>;
+  Principal, Secundaria: TVarSysmac;
 begin
   Vistos := TDictionary<string, Integer>.Create;
+  Unicas := TList<TVarSysmac>.Create;
   try
-    I := 0;
-    while I < Variables.Count do
+    for I := 0 to Variables.Count - 1 do
     begin
-      Clave := UpperCase(Variables[I].Variable);
+      Clave := UpperCase(Variables[I].GUIDOrigen + '|' + Variables[I].POU + '|' + Variables[I].Scope + '|' + Variables[I].Variable);
       if Vistos.TryGetValue(Clave, IdxExist) then
       begin
-        if PuntuarVariable(Variables[I]) > PuntuarVariable(Variables[IdxExist]) then
+        Principal := Unicas[IdxExist];
+        Secundaria := Variables[I];
+        if Assigned(LogCB) and
+          ((not SameText(Principal.Tipo, Secundaria.Tipo)) or
+           ((Principal.DireccionRaw <> '') and (Secundaria.DireccionRaw <> '') and
+            (Principal.DireccionRaw <> Secundaria.DireccionRaw)) or
+           ((Principal.ValorInicial <> '') and (Secundaria.ValorInicial <> '') and
+            (Principal.ValorInicial <> Secundaria.ValorInicial)) or
+           (Principal.Retentiva <> Secundaria.Retentiva) or
+           (Principal.ReadOnly <> Secundaria.ReadOnly)) then
+          LogCB('  AVISO: Declaraciones duplicadas incompatibles: ' + Principal.POU + '.' + Principal.Variable + ' [' + Principal.Scope + ']');
+        if PuntuarVariable(Variables[I]) > PuntuarVariable(Unicas[IdxExist]) then
         begin
-          Variables.Delete(IdxExist);
-          Vistos.AddOrSetValue(Clave, I - 1);
-        end
-        else
-          Variables.Delete(I);
-        Continue;
+          Principal := Variables[I];
+          Secundaria := Unicas[IdxExist];
+        end;
+        if Principal.Comentario = '' then Principal.Comentario := Secundaria.Comentario;
+        if Principal.DireccionRaw = '' then
+        begin
+          Principal.DireccionRaw := Secundaria.DireccionRaw;
+          Principal.Puerto := Secundaria.Puerto;
+          Principal.RW := Secundaria.RW;
+        end;
+        if Principal.ValorInicial = '' then Principal.ValorInicial := Secundaria.ValorInicial;
+        if Principal.Orden < 0 then Principal.Orden := Secundaria.Orden;
+        Unicas[IdxExist] := Principal;
+      end
+      else
+      begin
+        Vistos.Add(Clave, Unicas.Count);
+        Unicas.Add(Variables[I]);
       end;
-      Vistos.Add(Clave, I);
-      Inc(I);
     end;
+    Variables.Clear;
+    Variables.AddRange(Unicas);
   finally
+    Unicas.Free;
     Vistos.Free;
   end;
 end;
@@ -1554,18 +1613,19 @@ var
   OEMMap: TDictionary<string, TOEMEntry>;
   Interfaces: TDictionary<string, string>;
   VarsMap: TDictionary<string, TArray<TPOUVar>>;
-  CodeMap: TDictionary<string, string>;
   POUMap: TDictionary<string, TPOUInfo>;
   SeccionesMap: TDictionary<string, TStringList>;
+  Fuentes: TList<TSeccionFuente>;
+  Avisos: TList<string>;
   Nombres: TArray<string>;
-  I, J: Integer;
+  I, J, K, PrimerInline: Integer;
   NombreArchivo, GUID: string;
   Bytes: TBytes;
   Contenido, LineaLimpia: string;
   LineasContenido: TStringList;
   VarRec: TVarSysmac;
   IOTemp: TIOPoint;
-  Salida: string;
+  Salida, ArchivoNormalizado: string;
   POUVars: TArray<TPOUVar>;
   CodigoST, SeccionNombre, NombrePOU: string;
   EsSLWD, EsJSON, EsST, EsXMLConfig: Boolean;
@@ -1574,12 +1634,8 @@ var
   Key: string;
   ListaSecciones: TStringList;
   FicheroSalida: string;
-
-  procedure Log(const Msg: string);
-  begin
-    if Assigned(LogCB) then
-      LogCB(Msg);
-  end;
+  Fuente: TSeccionFuente;
+  Log: TLogCallback;
 
   procedure Prog(P: Integer);
   begin
@@ -1588,20 +1644,15 @@ var
   end;
 
 begin
-  Resultado.Exito := False;
+  Resultado := Default(TResultadoExtraccion);
   Resultado.FicherosGenerados := TStringList.Create;
-  FillChar(Config, SizeOf(Config), 0);
+  Config := Default(TPLCConfig);
+  ArchivoNormalizado := ExpandFileName(StringReplace(ArchivoSmc2, '/', PathDelim, [rfReplaceAll]));
 
-  Salida := IncludeTrailingPathDelimiter(CarpetaSalida);
-  if not ForceDirectories(Salida) then
-  begin
-    Resultado.MensajeError := 'No se puede crear la carpeta de salida: ' + Salida;
-    Exit;
-  end;
-
-  Log('Iniciando extraccion de: ' + ExtractFileName(ArchivoSmc2));
-  Prog(0);
-
+  Salida := IncludeTrailingPathDelimiter(ExpandFileName(
+    StringReplace(CarpetaSalida, '/', PathDelim, [rfReplaceAll])));
+  Avisos := TList<string>.Create;
+  Fuentes := TList<TSeccionFuente>.Create;
   Variables := TList<TVarSysmac>.Create;
   IOPoints := TList<TIOPoint>.Create;
   DUTs := TDictionary<string, TDUTInfo>.Create;
@@ -1611,14 +1662,23 @@ begin
   OEMMap := TDictionary<string, TOEMEntry>.Create;
   Interfaces := TDictionary<string, string>.Create;
   VarsMap := TDictionary<string, TArray<TPOUVar>>.Create;
-  CodeMap := TDictionary<string, string>.Create;
   POUMap := TDictionary<string, TPOUInfo>.Create;
   SeccionesMap := TDictionary<string, TStringList>.Create;
   Zip := TZipFile.Create;
   LineasContenido := TStringList.Create;
   try
     try
-      Zip.Open(ArchivoSmc2, zmRead);
+    Log := procedure(const Msg: string)
+      begin
+        if StartsWithStr(Trim(Msg), 'AVISO:') then Avisos.Add(Trim(Msg));
+        if Assigned(LogCB) then LogCB(Msg);
+      end;
+    if not ForceDirectories(Salida) then
+      raise EInOutError.Create('No se puede crear la carpeta de salida: ' + Salida);
+    Log('Iniciando extraccion de: ' + ExtractFileName(ArchivoNormalizado));
+    Prog(0);
+    try
+      Zip.Open(ArchivoNormalizado, zmRead);
     except
       on E: Exception do
       begin
@@ -1655,7 +1715,7 @@ begin
         ExtraerConfigPLC(TEncoding.UTF8.GetString(Bytes), NombreArchivo, Config);
       end;
       if EndsWithText(NombreArchivo, '.zip') then
-        ExtraerInterfacesCompiladas(Zip, NombreArchivo, Interfaces, LogCB);
+        ExtraerInterfacesCompiladas(Zip, NombreArchivo, Interfaces, Log);
     end;
 
     // Mostrar mapeo OEM
@@ -1681,23 +1741,42 @@ begin
       try
         Zip.Read(NombreArchivo, Bytes);
         Contenido := TEncoding.UTF8.GetString(Bytes);
+        if (Contenido <> '') and (Contenido[1] = #$FEFF) then Delete(Contenido, 1, 1);
         GUID := ExtraerGUIDDeFichero(NombreArchivo);
+        OEMEntry := Default(TOEMEntry);
+        OEMMap.TryGetValue(GUID, OEMEntry);
+        Fuente := Default(TSeccionFuente);
+        Fuente.GUID := GUID;
+        Fuente.ArchivoOrigen := NombreArchivo;
+        Fuente.POU := OEMEntry.POUNombre;
+        if Fuente.POU = '' then Fuente.POU := 'POU_' + Copy(GUID, 1, 8);
+        Fuente.Nombre := OEMEntry.SeccionNombre;
+        Fuente.Orden := OEMEntry.Orden;
         EsSLWD := ContainsText(Copy(Contenido, 1, 30), '[SLWD');
-        EsJSON := ContainsText(Copy(Contenido, 1, 100), '"CLs"');
+        EsJSON := StartsWithStr(Trim(Contenido), '{') and
+          (ContainsText(Contenido, '"CLs"') or (OEMEntry.Rol = 'CODE'));
         EsST := ContainsText(Contenido, '<StructuredTextModel');
         EsXMLConfig := ContainsText(Contenido, 'NexCpuEipTcpIp') or ContainsText(Contenido, 'TaskExecutionCondition') or ContainsText(Contenido, '<SolutionModel>');
 
         if EsSLWD then
         begin
+          ParsearSLWD(Contenido, POUVars);
+          K := 0;
           LineasContenido.Text := Contenido;
           for J := 0 to LineasContenido.Count - 1 do
           begin
             LineaLimpia := Trim(LineasContenido[J]);
             if StartsWithStr(LineaLimpia, '++D=') then
               if ParsearLineaDatos(LineaLimpia, VarRec) then
+              begin
+                VarRec.POU := Fuente.POU;
+                VarRec.GUIDOrigen := GUID;
+                VarRec.ArchivoOrigen := NombreArchivo;
+                if K < Length(POUVars) then VarRec.Scope := POUVars[K].Scope;
+                Inc(K);
                 Variables.Add(VarRec);
+              end;
           end;
-          ParsearSLWD(Contenido, POUVars);
           if Length(POUVars) > 0 then
             VarsMap.AddOrSetValue(GUID, POUVars);
         end;
@@ -1705,8 +1784,12 @@ begin
         if EsST then
         begin
           CodigoST := ExtraerCodigoSTTexto(Contenido);
-          if CodigoST <> '' then
-            CodeMap.AddOrSetValue(GUID, CodigoST);
+          if Trim(CodigoST) <> '' then
+          begin
+            Fuente.Lenguaje := 'ST';
+            Fuente.Codigo := CodigoST;
+            Fuentes.Add(Fuente);
+          end;
         end;
 
         if EsJSON then
@@ -1719,7 +1802,19 @@ begin
             else
               SeccionNombre := OEMEntry.POUNombre;
           end;
+          Fuente.Lenguaje := 'Ladder/FBD';
+          Fuente.Codigo := Contenido;
+          Fuentes.Add(Fuente);
+          PrimerInline := BloquesExtra.Count;
           ExtraerLadderJSON(Contenido, BloquesExtra, Conexiones, SeccionNombre);
+          for K := PrimerInline to BloquesExtra.Count - 1 do
+          begin
+            Fuente.Lenguaje := 'InlineST';
+            Fuente.IndiceInline := K - PrimerInline + 1;
+            Fuente.GUID := GUID + '#inline:' + IntToStr(K - PrimerInline + 1);
+            Fuente.Codigo := Copy(BloquesExtra[K], Pos(sLineBreak, BloquesExtra[K]) + Length(sLineBreak), MaxInt);
+            Fuentes.Add(Fuente);
+          end;
         end;
 
         if ContainsText(Contenido, 'BaseType="STRUCT"') then
@@ -1738,60 +1833,94 @@ begin
     Log('Fase 2: Construyendo POUs...');
     Prog(60);
 
-    for Key in VarsMap.Keys.ToArray do
+    for Key in OEMMap.Keys.ToArray do
     begin
-      POUVars := VarsMap[Key];
+      OEMEntry := OEMMap[Key];
+      if (OEMEntry.Rol = 'POU') and not POUMap.ContainsKey(OEMEntry.POUNombre) then
+      begin
+        POUInfo := Default(TPOUInfo);
+        POUInfo.Nombre := OEMEntry.POUNombre;
+        POUInfo.TipoPOU := OEMEntry.POUTipo;
+        POUMap.Add(POUInfo.Nombre, POUInfo);
+      end
+      else if OEMEntry.Rol = 'POU' then
+        Log('  AVISO: Nombre de POU repetido en OEM: ' + OEMEntry.POUNombre + '. Revisar proyectos con varios controladores o espacios de nombres.');
+    end;
+
+    for I := 0 to Length(Nombres) - 1 do
+    begin
+      if not EndsWithText(Nombres[I], '.xml') then Continue;
+      Key := ExtraerGUIDDeFichero(Nombres[I]);
+      if not VarsMap.TryGetValue(Key, POUVars) then Continue;
       if OEMMap.TryGetValue(Key, OEMEntry) then
       begin
         NombrePOU := OEMEntry.POUNombre;
         if not POUMap.ContainsKey(NombrePOU) then
         begin
-          FillChar(POUInfo, SizeOf(POUInfo), 0);
+          POUInfo := Default(TPOUInfo);
           POUInfo.Nombre := NombrePOU;
           POUInfo.TipoPOU := OEMEntry.POUTipo;
           POUMap.Add(NombrePOU, POUInfo);
         end;
         POUInfo := POUMap[NombrePOU];
-        POUInfo.Variables := POUVars;
+        POUInfo.Variables := POUInfo.Variables + POUVars;
+        for J := 0 to Length(POUVars) - 1 do
+          if POUVars[J].Scope = 'RETURN' then POUInfo.TipoRetorno := POUVars[J].Tipo;
         POUMap[NombrePOU] := POUInfo;
       end
       else
       begin
         NombrePOU := 'POU_' + Copy(Key, 1, 8);
-        FillChar(POUInfo, SizeOf(POUInfo), 0);
+        POUInfo := Default(TPOUInfo);
         POUInfo.Nombre := NombrePOU;
         POUInfo.TipoPOU := 'UNKNOWN';
         POUInfo.Variables := POUVars;
-        POUMap.Add(NombrePOU, POUInfo);
+        POUMap.AddOrSetValue(NombrePOU, POUInfo);
+        Log('  AVISO: Variables sin correspondencia OEM: ' + Key);
       end;
       Log(Format('  VARS %s -> %s (%d vars)', [Copy(Key, 1, 8), NombrePOU, Length(POUVars)]));
     end;
 
-    for Key in CodeMap.Keys.ToArray do
-    begin
-      CodigoST := CodeMap[Key];
-      if OEMMap.TryGetValue(Key, OEMEntry) then
+    Fuentes.Sort(TComparer<TSeccionFuente>.Construct(
+      function(const A, B: TSeccionFuente): Integer
       begin
-        NombrePOU := OEMEntry.POUNombre;
+        Result := A.Orden - B.Orden;
+        if Result = 0 then Result := CompareText(A.ArchivoOrigen, B.ArchivoOrigen);
+        if Result = 0 then Result := A.IndiceInline - B.IndiceInline;
+      end));
+    for I := 0 to Fuentes.Count - 1 do
+    begin
+      Fuente := Fuentes[I];
+      if Fuente.Lenguaje <> 'ST' then Continue;
+      Key := Fuente.GUID;
+      CodigoST := Fuente.Codigo;
+      if not OEMMap.TryGetValue(Key, OEMEntry) then
+      begin
+        OEMEntry := Default(TOEMEntry);
+        OEMEntry.POUNombre := Fuente.POU;
+        OEMEntry.POUTipo := 'UNKNOWN';
+        Log('  AVISO: Codigo ST sin correspondencia OEM: ' + Key);
+      end;
+      NombrePOU := OEMEntry.POUNombre;
         if POUMap.ContainsKey(NombrePOU) then
         begin
           POUInfo := POUMap[NombrePOU];
           if POUInfo.Codigo <> '' then
-            POUInfo.Codigo := POUInfo.Codigo + sLineBreak + sLineBreak + CodigoST
+            POUInfo.Codigo := POUInfo.Codigo + sLineBreak + sLineBreak +
+              '(* Seccion: ' + Fuente.Nombre + ' | GUID: ' + Key + ' *)' + sLineBreak + CodigoST
           else
-            POUInfo.Codigo := CodigoST;
+            POUInfo.Codigo := '(* Seccion: ' + Fuente.Nombre + ' | GUID: ' + Key + ' *)' + sLineBreak + CodigoST;
           POUMap[NombrePOU] := POUInfo;
         end
         else
         begin
-          FillChar(POUInfo, SizeOf(POUInfo), 0);
+          POUInfo := Default(TPOUInfo);
           POUInfo.Nombre := NombrePOU;
           POUInfo.TipoPOU := OEMEntry.POUTipo;
-          POUInfo.Codigo := CodigoST;
+          POUInfo.Codigo := '(* Seccion: ' + Fuente.Nombre + ' | GUID: ' + Key + ' *)' + sLineBreak + CodigoST;
           POUMap.Add(NombrePOU, POUInfo);
         end;
-        Log(Format('  CODE %s -> %s (%d chars)', [Copy(Key, 1, 8), NombrePOU, Length(CodigoST)]));
-      end;
+      Log(Format('  CODE %s -> %s (%d chars)', [Copy(Key, 1, 8), NombrePOU, Length(CodigoST)]));
     end;
 
     for Key in OEMMap.Keys.ToArray do
@@ -1827,7 +1956,7 @@ begin
 
     // ====== POST-PROCESADO ======
     Prog(75);
-    EliminarDuplicados(Variables);
+    EliminarDuplicados(Variables, Log);
     for I := 0 to Variables.Count - 1 do
       if ClasificarIO(Variables[I], IOTemp) then
         IOPoints.Add(IOTemp);
@@ -1835,7 +1964,10 @@ begin
     Variables.Sort(TComparer<TVarSysmac>.Construct(
       function(const A, B: TVarSysmac): Integer
       begin
-        Result := CompareText(A.Variable, B.Variable);
+        Result := CompareText(A.POU, B.POU);
+        if Result = 0 then Result := CompareText(A.Scope, B.Scope);
+        if Result = 0 then Result := CompareText(A.Variable, B.Variable);
+        if Result = 0 then Result := CompareText(A.GUIDOrigen, B.GUIDOrigen);
       end));
     POUs.Sort(TComparer<TPOUInfo>.Construct(
       function(const A, B: TPOUInfo): Integer
@@ -1849,6 +1981,10 @@ begin
     Log('');
     Log('Generando ficheros de salida...');
     Prog(80);
+
+    if (Variables.Count = 0) and (Fuentes.Count = 0) and (DUTs.Count = 0) and
+      (OEMMap.Count = 0) and (Config.Modelo = '') then
+      raise EConvertError.Create('El ZIP no contiene datos Sysmac reconocibles');
 
     if Opciones.GenVariablesCSV then
     begin
@@ -1886,19 +2022,22 @@ begin
       GenerarEstructuraPOUs(FicheroSalida, POUs, LogCB);
       Resultado.FicherosGenerados.Add(FicheroSalida);
     end;
-    if Opciones.GenConexionesFB and (Conexiones.Count > 0) then
+    if Opciones.GenConexionesFB then
     begin
       FicheroSalida := Salida + 'Conexiones_FB.txt';
       GenerarConexionesFB(FicheroSalida, Conexiones, LogCB);
       Resultado.FicherosGenerados.Add(FicheroSalida);
     end;
-    if Opciones.GenConfigPLC and (Config.Modelo <> '') then
+    if Opciones.GenConfigPLC then
     begin
       FicheroSalida := Salida + 'Configuracion_PLC.txt';
       GenerarConfigPLC(FicheroSalida, Config, LogCB);
       Resultado.FicherosGenerados.Add(FicheroSalida);
     end;
 
+    if Opciones.GenAnalisis then
+      GenerarPaqueteAnalisis(ArchivoNormalizado, Salida, Variables, POUs, Fuentes, Conexiones,
+        DUTs, Config, Avisos.ToArray, Resultado.FicherosGenerados);
     Prog(100);
     Resultado.NumVariables := Variables.Count;
     Resultado.NumDUTs := DUTs.Count;
@@ -1912,13 +2051,22 @@ begin
     Log('');
     Log(Format('Extraccion completada: %d vars | %d DUTs | %d E/S | %d POUs | %d conex | %d interfaces', [Variables.Count, DUTs.Count, IOPoints.Count, POUs.Count, Conexiones.Count,
       Interfaces.Count]));
-
+    except
+      on E: Exception do
+      begin
+        Resultado.Exito := False;
+        Resultado.MensajeError := E.ClassName + ': ' + E.Message;
+      end;
+    end;
   finally
+    Resultado.Avisos := Avisos.ToArray;
+    Resultado.Parcial := Avisos.Count > 0;
+    Avisos.Free;
+    Fuentes.Free;
     for Key in SeccionesMap.Keys.ToArray do
       SeccionesMap[Key].Free;
     SeccionesMap.Free;
     POUMap.Free;
-    CodeMap.Free;
     VarsMap.Free;
     LineasContenido.Free;
     Interfaces.Free;

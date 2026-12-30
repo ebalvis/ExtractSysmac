@@ -9,7 +9,8 @@ uses
   StrUtils,
   Classes,
   System.Diagnostics,
-  uSysmacExtractor in 'uSysmacExtractor.pas';
+  uSysmacExtractor in 'uSysmacExtractor.pas',
+  uSysmacAnalysis in 'uSysmacAnalysis.pas';
 
 // ===========================================================================
 // AYUDA
@@ -28,9 +29,12 @@ begin
   Writeln('  -no-pou         No generar Estructura_POUs.txt');
   Writeln('  -no-fb          No generar Conexiones_FB.txt');
   Writeln('  -no-plc         No generar Configuracion_PLC.txt');
+  Writeln('  -no-analysis    No generar paquete JSON/ST/informe de analisis');
   Writeln('  -solo-csv       Generar solo Variables_Sysmac.csv');
   Writeln('  -solo-code      Generar solo Codigo_Fuente_Completo.txt');
   Writeln('  -solo-pou       Generar solo Estructura_POUs.txt');
+  Writeln('  -solo-analysis  Generar solo paquete de analisis');
+  Writeln('  -strict         Codigo 2 si hay avisos de extraccion parcial');
   Writeln('  -q              Modo silencioso (solo errores y resumen)');
   Writeln('  -h, --help      Mostrar esta ayuda');
   Writeln;
@@ -66,10 +70,12 @@ begin
   Opciones.GenEstructuraPOUs   := False;
   Opciones.GenConexionesFB     := False;
   Opciones.GenConfigPLC        := False;
+  Opciones.GenAnalisis         := False;
 
   if SameText(Modo, 'csv')  then Opciones.GenVariablesCSV   := True
   else if SameText(Modo, 'code') then Opciones.GenCodigoFuente := True
-  else if SameText(Modo, 'pou')  then Opciones.GenEstructuraPOUs := True;
+  else if SameText(Modo, 'pou')  then Opciones.GenEstructuraPOUs := True
+  else if SameText(Modo, 'analysis') then Opciones.GenAnalisis := True;
 end;
 
 // ===========================================================================
@@ -82,11 +88,11 @@ var
   Resultado: TResultadoExtraccion;
   Cronometro: TStopwatch;
   I: Integer;
-  ModoSilencioso: Boolean;
+  ModoSilencioso, ModoEstricto: Boolean;
 begin
   try
     Writeln;
-    Writeln('  ExtraerSysmac v2.1');
+    Writeln('  ExtraerSysmac v2.3');
     Writeln('  Extractor de proyectos Sysmac Studio (.smc2)');
     Writeln('  Resolucion OEM determinista + Interfaces compiladas');
     Writeln('  ' + StringOfChar('=', 55));
@@ -104,6 +110,7 @@ begin
     CarpetaSalida := '';
     Opciones := OpcionesTodas;
     ModoSilencioso := False;
+    ModoEstricto := False;
 
     I := 1;
     while I <= ParamCount do
@@ -139,9 +146,12 @@ begin
       else if SameText(Param, '-no-pou')  then Opciones.GenEstructuraPOUs := False
       else if SameText(Param, '-no-fb')   then Opciones.GenConexionesFB   := False
       else if SameText(Param, '-no-plc')  then Opciones.GenConfigPLC      := False
+      else if SameText(Param, '-no-analysis') then Opciones.GenAnalisis := False
       else if SameText(Param, '-solo-csv')  then AplicarModoSolo(Opciones, 'csv')
       else if SameText(Param, '-solo-code') then AplicarModoSolo(Opciones, 'code')
       else if SameText(Param, '-solo-pou')  then AplicarModoSolo(Opciones, 'pou')
+      else if SameText(Param, '-solo-analysis') then AplicarModoSolo(Opciones, 'analysis')
+      else if SameText(Param, '-strict') then ModoEstricto := True
       else if SameText(Param, '-q') then ModoSilencioso := True
       else if (Param <> '') and (Param[1] <> '-') and (ArchivoEntrada = '') then
         ArchivoEntrada := Param
@@ -219,6 +229,13 @@ begin
       Writeln(Format('  Puntos E/S:     %d', [Resultado.NumIO]));
       Writeln(Format('  Conexiones FB:  %d', [Resultado.NumConexiones]));
       Writeln(Format('  Interfaces:     %d', [Resultado.NumInterfaces]));
+      Writeln(Format('  Avisos:         %d', [Length(Resultado.Avisos)]));
+      if Resultado.Parcial then
+      begin
+        Writeln('  ATENCION: extraccion con avisos; revisar la cobertura.');
+        for I := 0 to Length(Resultado.Avisos) - 1 do Writeln('    ', Resultado.Avisos[I]);
+        if ModoEstricto then ExitCode := 2;
+      end;
       if Resultado.Config.Modelo <> '' then
         Writeln(Format('  PLC:            %s %s',
           [Resultado.Config.Modelo, Resultado.Config.Version]));

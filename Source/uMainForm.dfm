@@ -1,7 +1,7 @@
 object frmMain: TfrmMain
   Left = 0
   Top = 0
-  Caption = 'ExtraerSysmac v2.1 - Extractor de proyectos Sysmac Studio'
+  Caption = 'ExtraerSysmac v2.3 - Extractor y analisis Sysmac Studio'
   ClientHeight = 466
   ClientWidth = 734
   Color = clBtnFace
@@ -15,6 +15,7 @@ object frmMain: TfrmMain
   Position = poScreenCenter
   OnCreate = FormCreate
   OnDestroy = FormDestroy
+  OnCloseQuery = FormCloseQuery
   TextHeight = 15
   object pnlTop: TPanel
     Left = 0
@@ -79,7 +80,7 @@ object frmMain: TfrmMain
       Width = 517
       Height = 23
       Anchors = [akLeft, akTop, akRight]
-      ReadOnly = True
+      ReadOnly = False
       TabOrder = 2
       TextHint = 'Misma carpeta del archivo .smc2'
     end
@@ -135,7 +136,7 @@ object frmMain: TfrmMain
       Checked = True
       State = cbChecked
       TabOrder = 7
-      OnClick = chkSelTodosClick
+      OnClick = chkCreaCarpetaClick
     end
   end
   object pnlOpciones: TPanel
@@ -149,7 +150,8 @@ object frmMain: TfrmMain
     object gbOpciones: TGroupBox
       Left = 8
       Top = 0
-      Width = 764
+      Width = 718
+      Anchors = [akLeft, akTop, akRight]
       Height = 70
       Caption = '         Ficheros a generar '
       TabOrder = 0
@@ -232,6 +234,16 @@ object frmMain: TfrmMain
         State = cbChecked
         TabOrder = 7
         OnClick = chkSelTodosClick
+      end
+      object chkAnalisis: TCheckBox
+        Left = 570
+        Top = 44
+        Width = 140
+        Height = 17
+        Caption = 'Analisis (.json/.md)'
+        Checked = True
+        State = cbChecked
+        TabOrder = 8
       end
     end
   end

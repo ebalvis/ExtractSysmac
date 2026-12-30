@@ -1,498 +1,170 @@
-# ExtraerSysmac
+# ExtraerSysmac 2.3
 
-**Extractor de proyectos Sysmac Studio (.smc2) a texto plano**
+Extractor y herramienta de análisis de proyectos Omron Sysmac Studio `.smc2`.
+Aplicaciones Windows en Delphi: GUI VCL y consola, con un motor compartido.
+No necesita Sysmac Studio para leer exportaciones sin protección.
 
-![Delphi](https://img.shields.io/badge/Delphi-10.x%2F11.x%2F12.x-red)
-![Platform](https://img.shields.io/badge/platform-Windows-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+## Funcionalidades
 
-<p align="center">
-  <img src="ExtraerSysmac_256.png" alt="ExtraerSysmac" width="128">
-</p>
+- Resolución de POUs y secciones mediante el árbol OEM del proyecto.
+- Variables conservadas por POU, ámbito y fichero de origen, sin mezclar homónimos.
+- Extracción de Structured Text, incluyendo cuerpos breves y llamadas aisladas.
+- Declaraciones con VAR_INPUT, VAR_OUTPUT, VAR_IN_OUT, VAR_EXTERNAL y retentiva individual.
+- Recuperación del tipo de retorno de FUNCTION desde sus declaraciones.
+- InlineST y pines FB mediante parsing JSON, con soporte de escapes y objetos concatenados.
+- Estructuras DUT/STRUCT, mapa de E/S, interfaces compiladas y configuración del PLC.
+- CPU NX/NJ, incluyendo IP de doble puerto NX5xx.
+- Paquete JSON/ST con procedencia, métricas, referencias léxicas y dependencias ST identificadas.
+- Informe de candidatos para revisión y utilidad de comparación entre exportaciones.
+- GUI con selección de salidas, carpeta automática, drag & drop, progreso y log.
 
-Herramienta para extraer, decodificar y documentar toda la información contenida en un proyecto Sysmac Studio de Omron (.smc2): variables, código fuente ST, estructuras de datos, mapa de E/S hardware, configuración del PLC y conexiones de bloques funcionales.
+## Salidas
 
-Disponible como **aplicación gráfica (VCL)** y como **herramienta de línea de comandos**.
+| Archivo | Contenido |
+| --- | --- |
+| `Variables_Sysmac.csv` | Declaraciones, tipo, dirección, ámbito, retentiva, inicialización, POU y GUID |
+| `Codigo_Fuente_Completo.txt` | Documentación del código por POU, declaraciones y secciones InlineST |
+| `Estructuras_Datos.txt` | DUT/STRUCT y offsets |
+| `Mapa_IO_Hardware.txt` / `.csv` | Direcciones y clasificación de E/S |
+| `Estructura_POUs.txt` | Inventario de POUs y sus variables |
+| `Conexiones_FB.txt` | Pines FB conectados en Ladder/FBD |
+| `Configuracion_PLC.txt` | CPU, red, tarea y metadatos |
+| `Analisis/Proyecto.json` | Modelo estructurado, cuerpos originales, procedencia, referencias, llamadas y hallazgos |
+| `Analisis/Informe_Analisis.md` | Cobertura, candidatos para revisión y enlaces a cuerpos ST |
+| `Analisis/ST/<SHA256>/NNNN.st` | Cuerpos de sección ST/InlineST, con líneas referenciables |
 
----
+CSV usa `;` y UTF-8. Se mantienen las primeras nueve columnas del CSV de
+variables; POU y GUID se añaden al final. Los recuentos pueden crecer respecto a
+2.2 porque las declaraciones homónimas de diferentes POUs se conservan.
+El CSV de E/S también conserva sus primeras nueve columnas y añade POU, ámbito
+y GUID. El recuento de E/S representa declaraciones con dirección, que pueden
+compartir un punto físico.
+Conexiones y configuración generan un archivo también cuando están vacías.
 
-## Características
+El JSON es determinista para el mismo `.smc2`. Su `input_sha256` identifica la
+exportación, y `source_sections` vincula cada cuerpo a GUID, POU, sección y archivo
+interno. Los estados ST anteriores se conservan por hash; seguir los archivos
+referenciados por el JSON actual al analizar una nueva exportación.
 
-- **Resolución determinista de POUs** vía fichero `.oem` interno — sin heurísticas, mapeo GUID→nombre 100% fiable
-- **Declaraciones IEC 61131-3** completas (VAR_INPUT, VAR_OUTPUT, VAR, VAR_EXTERNAL, RETAIN) antes de cada bloque de código
-- **Interfaces compiladas** extraídas del ZIP anidado (ficheros `.cxif2`) para verificación cruzada
-- **8 ficheros de salida** configurables individualmente
-- **Drag & drop** de archivos `.smc2` sobre la ventana
-- **Barra de progreso** y log detallado en tiempo real
-- Compatible con PLCs de la serie NX/NJ (NX1P2, NJ501, etc.)
+## Compilar y verificar
 
----
+Compilación sin dependencias externas en Delphi/RAD Studio, usando RTL y VCL.
+Se ha verificado con Delphi 37.0. Versiones anteriores requieren comprobar su
+compatibilidad con las unidades RTL utilizadas.
 
-## Ficheros generados
+Abrir `Source/ProjectGroup1.groupproj` en el IDE, o desde PowerShell con `dcc32`
+o `dcc64` disponible en PATH:
 
-| Fichero | Formato | Contenido |
-|---------|---------|-----------|
-| `Variables_Sysmac.csv` | CSV (`;`) | Todas las variables con tipo, scope, dirección HW, retentiva y valor inicial |
-| `Codigo_Fuente_Completo.txt` | Texto | Código ST de cada POU con declaraciones IEC 61131-3 completas |
-| `Estructuras_Datos.txt` | Texto | Definiciones TYPE/STRUCT (DUTs) con offsets de memoria |
-| `Mapa_IO_Hardware.txt` | Texto | Entradas/salidas físicas organizadas por categoría (DI/DO/AI/AO) |
-| `Mapa_IO_Hardware.csv` | CSV (`;`) | Mismo mapa en formato importable a Excel |
-| `Estructura_POUs.txt` | Texto | Árbol de POUs con resumen de variables y líneas de código por bloque |
-| `Conexiones_FB.txt` | Texto | Conexiones pin-a-pin de bloques funcionales en secciones Ladder/FBD |
-| `Configuracion_PLC.txt` | Texto | Modelo CPU, firmware, red, tarea principal y datos del proyecto |
-
----
-
-## Requisitos
-
-- **Compilador:** Embarcadero Delphi 10.x, 11.x o 12.x (Community Edition o superior)
-- **Plataforma:** Windows (32/64 bits)
-- **Dependencias:** Ninguna externa — usa únicamente unidades de la RTL/VCL estándar:
-  - `System.Zip`
-  - `System.RegularExpressions`
-  - `System.Generics.Collections`
-
----
-
-## Compilación
-
-### Aplicación gráfica (GUI)
-
-1. Abrir `ExtraerSysmacGUI.dpr` en el IDE de Delphi
-2. *(Opcional)* Asignar icono: **Project → Options → Application → Icon → Load Icon** → seleccionar `ExtraerSysmac.ico`
-3. Compilar con **Ctrl+F9** o ejecutar con **F9**
-
-### Línea de comandos
-
-1. Abrir `ExtraerSysmac.dpr` en el IDE de Delphi
-2. Compilar con **Ctrl+F9**
-
-Alternativamente, desde línea de comandos:
-
-```batch
-dcc32 ExtraerSysmac.dpr
-:: o para 64 bits:
-dcc64 ExtraerSysmac.dpr
+```powershell
+./Tools/build.ps1 -Platform Win32 -RunTests -LocalFixtures
+./Tools/build.ps1 -Platform Win64 -RunTests -LocalFixtures
 ```
 
----
+El script compila ambos ejecutables en `Output/Build/<Platform>` con comprobación
+de rangos y overflow, usando directamente los `.dpr`. No aplica personalizaciones
+del `.dproj` del IDE. Las pruebas necesitan Python 3, sin paquetes externos.
+`-LocalFixtures` añade todos los `.smc2` locales de `Tests/`; las demás pruebas
+crean proyectos sintéticos en carpetas temporales.
 
 ## Uso
 
-### Modo gráfico
+En la GUI: seleccionar o arrastrar el `.smc2`, elegir la carpeta y salidas, y
+pulsar **Extraer proyecto**. **Crear carpeta automática** añade una subcarpeta
+con el nombre del proyecto; cambiar esa casilla recalcula la carpeta propuesta.
+La carpeta también se puede escribir manualmente.
 
-1. Ejecutar `ExtraerSysmacGUI.exe`
-2. Seleccionar el archivo `.smc2` con el botón **Examinar** (o arrastrarlo sobre la ventana)
-3. *(Opcional)* Cambiar la carpeta de salida
-4. *(Opcional)* Desmarcar los ficheros que no se necesiten
-5. Pulsar **Extraer proyecto**
-6. Al finalizar, pulsar **Abrir carpeta salida** para acceder a los ficheros generados
-
-### Modo consola
-
-```
-ExtraerSysmac <archivo.smc2> [opciones]
+```powershell
+Output/Build/Win32/ExtraerSysmac.exe Tests/CraneGuardLMI.smc2 -o Output/CraneGuard -strict
 ```
 
-Si no se especifica carpeta de salida, los ficheros se generan en la misma carpeta del `.smc2`.
+| Opción | Efecto |
+| --- | --- |
+| `-o <carpeta>` | Destino; por defecto, la carpeta del `.smc2` |
+| `-no-csv`, `-no-code`, `-no-dut` | Desactivar variables, código o estructuras |
+| `-no-io`, `-no-pou`, `-no-fb`, `-no-plc` | Desactivar esas salidas |
+| `-no-analysis` | Desactivar JSON, ST separados e informe |
+| `-solo-csv`, `-solo-code`, `-solo-pou`, `-solo-analysis` | Seleccionar únicamente esa salida |
+| `-strict` | Devolver código 2 si hay avisos de extracción |
+| `-q` | Omitir log detallado; conservar resumen, errores y avisos finales |
+| `-h`, `--help`, `/?` | Ayuda |
 
-#### Opciones
+Las opciones se aplican de izquierda a derecha. Retornos: **0** extracción
+terminada, **1** error, **2** extracción con avisos cuando se usa `-strict`.
+Un diagnóstico de análisis, como revisar un WHILE, no es un aviso de extracción
+y no produce código 2. Un fallo al escribir puede dejar salidas parciales:
+comprobar el retorno antes de utilizarlas.
 
-| Opción | Descripción |
-|--------|-------------|
-| `-o <carpeta>` | Carpeta de salida (defecto: misma del .smc2) |
-| `-no-csv` | No generar `Variables_Sysmac.csv` |
-| `-no-code` | No generar `Codigo_Fuente_Completo.txt` |
-| `-no-dut` | No generar `Estructuras_Datos.txt` |
-| `-no-io` | No generar `Mapa_IO_Hardware.txt/csv` |
-| `-no-pou` | No generar `Estructura_POUs.txt` |
-| `-no-fb` | No generar `Conexiones_FB.txt` |
-| `-no-plc` | No generar `Configuracion_PLC.txt` |
-| `-solo-csv` | Generar **solo** `Variables_Sysmac.csv` |
-| `-solo-code` | Generar **solo** `Codigo_Fuente_Completo.txt` |
-| `-solo-pou` | Generar **solo** `Estructura_POUs.txt` |
-| `-q` | Modo silencioso (solo errores y resumen final) |
-| `-h`, `--help` | Mostrar ayuda |
+## Analizar y comparar
 
-Las opciones `-no-*` se pueden combinar entre sí. Las opciones `-solo-*` desactivan todos los demás ficheros.
+El informe señala secciones largas, abundancia de decisiones, bucles WHILE/REPEAT,
+retornos desconocidos y variables locales sin referencia léxica ST. Estas últimas
+solo se proponen en POUs con ST, sin Ladder/FBD y sin avisos de extracción.
+Se excluyen comentarios, cadenas y nombres de miembros de estructuras del conteo.
 
-#### Ejemplos
+Son candidatos de revisión, no errores confirmados. No se eliminan ni refactorizan
+automáticamente variables o instrucciones. Los accesos externos de HMI, SCADA,
+monitorización y llamadas indirectas requieren comprobación adicional.
 
-```bash
-# Extracción completa (todos los ficheros)
-ExtraerSysmac MiProyecto.smc2
-
-# Salida en otra carpeta
-ExtraerSysmac MiProyecto.smc2 -o C:\Documentacion
-
-# Solo el CSV de variables
-ExtraerSysmac MiProyecto.smc2 -solo-csv
-
-# Todo excepto mapa I/O y conexiones FB
-ExtraerSysmac MiProyecto.smc2 -no-io -no-fb
-
-# Código fuente en carpeta específica, sin log detallado
-ExtraerSysmac MiProyecto.smc2 -solo-code -o D:\Export -q
+```powershell
+python Tools/sysmac_workflow.py compare Output/Anterior Output/Actual --output Output/Diferencias
+python Tools/sysmac_workflow.py watch D:\ExportacionesSysmac --exe Output/Build/Win32/ExtraerSysmac.exe --output Output/Analizados
 ```
 
-#### Salida típica
+`compare` produce JSON y Markdown con cambios de código, variables, DUT, pines FB
+y PLC. `watch` analiza `.smc2` estables y distintos; no pulsa Exportar ni controla
+el PLC. Consultar [Integración con Sysmac Studio](Documentation/Integracion_Sysmac.md)
+para importación oficial IEC 61131-10 XML, Git y opciones de automatización.
 
-```
-  ExtraerSysmac v2.1
-  Extractor de proyectos Sysmac Studio (.smc2)
-  Resolucion OEM determinista + Interfaces compiladas
-  =======================================================
+## Exportación experimental para Sysmac
 
-  Archivo:  Seguridad_Grua.smc2
-  Ruta:     C:\Proyectos\
-  Salida:   C:\Proyectos\
+`Tools/sysmac_xml.py` convierte el modelo de análisis en **IEC 61131-10 Ed.1 XML**
+para POUs íntegramente ST. Es una herramienta Python separada de la GUI.
+Incluye selección de POUs, tipos/STRUCT alcanzables, arrays, parámetros, retorno,
+retentiva, globales opcionales y manifiesto de procedencia. Rechaza extracción
+con avisos, Ladder/FBD, InlineST aislado y atributos que no pueda representar.
 
-  Fase 0: Leyendo metadatos del proyecto...
-    OEM: 36 entidades mapeadas
-    Interfaces compiladas (.cxif2): 6
-  Fase 1: Extrayendo datos...
-  Fase 2: Construyendo POUs...
-    VARS 43a65a73 -> Main (25 vars)
-    VARS 6e314df6 -> FB_InputProcessing (12 vars)
-    CODE f9beeca7 -> FB_InputProcessing (3420 chars)
-    ...
-  Generando ficheros de salida...
-    -> Variables_Sysmac.csv (48 variables)
-    -> Codigo_Fuente_Completo.txt (7 POUs)
-    -> Estructuras_Datos.txt (3 estructuras)
-    -> Mapa_IO_Hardware.txt (22 puntos)
-    -> Estructura_POUs.txt (7 POUs)
-    -> Conexiones_FB.txt (15 conexiones)
-    -> Configuracion_PLC.txt
-
-  ============================================================
-    EXTRACCION COMPLETADA
-  ============================================================
-
-    Variables:      48
-    POUs:           7
-    DUTs:           3
-    Puntos E/S:     22
-    Conexiones FB:  15
-    Interfaces:     6
-    PLC:            NX1P2-9024DT1 1.49
-
-    Ficheros generados: 8
-      Variables_Sysmac.csv
-      Codigo_Fuente_Completo.txt
-      Estructuras_Datos.txt
-      Mapa_IO_Hardware.txt
-      Mapa_IO_Hardware.csv
-      Estructura_POUs.txt
-      Conexiones_FB.txt
-      Configuracion_PLC.txt
-
-    Tiempo: 0.34 segundos
+```powershell
+python Tools/get_iec_schema.py Output/IEC_Schema
+python Tools/sysmac_xml.py Samples/IEC61131-10/Proyecto.json --include-globals --output Output/XML_Prueba --xsd Output/IEC_Schema/IEC61131_10_Ed1_0.xsd
 ```
 
-#### Código de retorno
-
-| Código | Significado |
-|--------|-------------|
-| `0` | Extracción completada correctamente |
-| `1` | Error (archivo no encontrado, ZIP dañado, parámetro inválido) |
-
-Esto permite integrar `ExtraerSysmac` en scripts batch o pipelines CI/CD:
-
-```batch
-ExtraerSysmac %1 -solo-csv -q -o %OUTPUT_DIR%
-IF ERRORLEVEL 1 (
-    echo Error en la extraccion
-    exit /b 1
-)
-```
-
----
-
-## Arquitectura interna
-
-### Estructura del proyecto
-
-```
-ExtraerSysmacGUI/
-├── ExtraerSysmacGUI.dpr     # Proyecto GUI (VCL Forms)
-├── ExtraerSysmac.dpr        # Proyecto consola
-├── uSysmacExtractor.pas     # Lógica de extracción (1587 líneas)
-├── uMainForm.pas            # Formulario principal
-├── uMainForm.dfm            # Diseño del formulario
-├── ExtraerSysmac.ico        # Icono (6 tamaños: 16-256px)
-├── ExtraerSysmacGUI.rc      # Script de recursos
-└── README.md
-```
-
-La lógica de extracción está completamente separada en `uSysmacExtractor.pas`, lo que permite:
-- Reutilizar el motor desde cualquier aplicación Delphi
-- Integrar en procesos batch o servicios
-- Añadir nuevas interfaces (web, REST, etc.) sin modificar el core
-
-### Formato .smc2
-
-Un fichero `.smc2` de Sysmac Studio es un archivo ZIP que contiene:
-
-```
-<GUID_proyecto>/
-├── <guid>.oem                    # Árbol del proyecto (GUID→nombre)
-├── <guid>.manifest               # Metadatos del proyecto
-├── <guid>.xml (×52)              # Datos: variables (SLWD), código (ST), config
-├── <guid>.BookmarkGroup (×11)    # Marcadores del IDE
-├── <guid>.NexBuildResults        # Resultados de compilación
-├── <guid>.NexTransferInformation # Última transferencia al PLC
-├── <guid>.dat (×3)               # Configuración EtherCAT/NXBus
-├── <guid>.zip                    # ZIP anidado con código compilado
-│   ├── *.cxif2                   #   Interfaces compiladas FB/FC
-│   ├── *.cxil2                   #   Variables compiladas
-│   ├── *.o                       #   Código objeto
-│   └── Resource_UserTypes.cxip   #   Tipos de usuario compilados
-└── StorageData/
-    └── SysmacStudio.stsdb4       # Base de datos interna (cookies)
-```
-
-### Fases de extracción
-
-El proceso se ejecuta en 3 fases secuenciales:
-
-#### Fase 0 — Metadatos
-
-Parsea el fichero `.oem` que contiene el **árbol completo del proyecto** como XML jerárquico. Cada entidad tiene un `type`, `id` (GUID) y `name`. Se construye un diccionario `OEMMap[GUID] → (NombrePOU, TipoPOU, Rol)` que permite resolver de forma determinista a qué POU pertenece cada fichero `.xml`.
-
-También extrae interfaces compiladas (`.cxif2`) del ZIP anidado y datos de compilación.
-
-**Ejemplo de mapeo OEM:**
-
-| GUID (primeros 8) | Rol | POU | Tipo |
-|----|-----|-----|------|
-| `43a65a73` | VARS | Main | PROGRAM |
-| `f9beeca7` | CODE | FB_InputProcessing | FUNCTION_BLOCK |
-| `ccfa256a` | VARS | FC_SensorOK | FUNCTION |
-| `4dcd6a74` | VARS | Variables_Globales | GLOBAL |
-
-#### Fase 1 — Extracción de datos
-
-Recorre todos los `.xml` del ZIP y clasifica cada uno:
-
-- **SLWD** (variables): Formato propietario con líneas `++D=` tabuladas. Se parsean nombre, tipo, scope, dirección HW, retentiva, valor inicial y comentario
-- **ST** (código fuente): XML con tags `<Text>` conteniendo Structured Text codificado en XML entities
-- **JSON** (Ladder/FBD): Secciones de programa con bloques funcionales y sus conexiones pin-a-pin
-- **XML Config**: Configuración de red (IP, máscara), tarea (periodo, timeout) y hardware (modelo CPU)
-- **DUTs**: Definiciones `<DataType BaseType="STRUCT">` con miembros y offsets
-
-#### Fase 2 — Construcción de POUs
-
-Vincula variables y código al POU correcto usando el `OEMMap`:
-
-1. Para cada GUID en `VarsMap`: busca en OEM → asigna al POU correspondiente
-2. Para cada GUID en `CodeMap`: busca en OEM → acumula código en el POU
-3. Registra secciones de programa (ConfigDefault, HMI_IO, Control) desde OEM
-4. Asocia interfaces compiladas por nombre de POU
-5. Elimina variables duplicadas (conserva la más completa)
-6. Clasifica variables con dirección HW en el mapa de E/S
-
-### Formato SLWD (variables)
-
-Las variables se almacenan en formato SLWD propietario, una por línea:
-
-```
-++D=+N=i_Raw_Viento	+D=INT	+AT=IOBus://...	+Com=AI viento crudo	+R=1	+IV=0
-```
-
-| Campo | Significado |
-|-------|-------------|
-| `+N=` | Nombre de la variable |
-| `+D=` | Tipo de dato (BOOL, INT, REAL, STRING, struct...) |
-| `+AT=` | Dirección hardware (IOBus://, BuiltInIO://, %MW...) |
-| `+Com=` | Comentario (codificado en XML entities) |
-| `+G=` | Grupo/scope (VAR_INPUT, VAR_OUTPUT, VAR_GLOBAL...) |
-| `+R=1` | Variable retentiva |
-| `+RO=1` | Solo lectura |
-| `+IV=` | Valor inicial |
-| `+Ord=` | Orden de declaración |
-
-### Declaraciones IEC 61131-3
-
-El extractor genera declaraciones estándar antes de cada bloque de código:
-
-```iec
-FUNCTION_BLOCK FB_LCI_Safety
-======================================================================
-VAR_INPUT
-    Enabled                      : BOOL;
-    i_Raw_Viento                 : INT;  (* AI viento crudo *)
-    i_Config                     : DUT_Crane_Config;
-END_VAR
-VAR_OUTPUT
-    o_Bloqueo                    : BOOL;
-    o_Baliza_Sirena              : BOOL;
-END_VAR
-VAR RETAIN
-    v_tareStored                 : REAL := 0.0;
-END_VAR
-(* --- Codigo --- *)
-IF Enabled THEN
-  ...
-END_IF
-END_FUNCTION_BLOCK
-```
-
----
-
-## Ejemplo de salida
-
-### Variables_Sysmac.csv
-
-```csv
-Variable;Tipo;Puerto;RW;Comentario;DireccionHW;Scope;Retentiva;ValorInicial
-bFirstRun;BOOL;;R/W;;;VAR_GLOBAL;SI;TRUE
-CraneConfig;DUT_Crane_Config;;R/W;Configuracion grua;;VAR_GLOBAL;SI;
-i_Raw_Viento;INT;AnalogInput_Ch1;R;AI viento crudo;IOBus://...;VAR_INPUT;;0
-```
-
-### Estructura_POUs.txt
-
-```
-======================================================================
-  FB_LCI_Safety  [FUNCTION_BLOCK]
-----------------------------------------------------------------------
-  Variables: VAR_INPUT:11  VAR_OUTPUT:8  VAR:5  VAR_EXTERNAL:2
-  Codigo ST: 187 lineas
-  Interfaz compilada: SI (.cxif2)
-----------------------------------------------------------------------
-
-  VAR_INPUT
-  --------------------------------------------------
-  NOMBRE                       TIPO                 FLAGS        COMENTARIO
-  --------------------------------------------------
-  Enabled                      BOOL                              Habilitar bloque
-  i_Raw_Viento                 INT                               AI viento crudo
-  i_Raw_Angulo                 INT                               AI angulo pluma
-```
-
-### Configuracion_PLC.txt
-
-```
-  HARDWARE
-  --------
-  Modelo CPU:        NX1P2-9024DT1
-  Firmware:          1.49
-  Version compilador: 2.0,6.4.3.0
-
-  RED
-  ---
-  Direccion IP:      192.168.250.1
-  Mascara subred:    255.255.255.0
-
-  TAREA PRINCIPAL
-  ---------------
-  Periodo:           4000 us
-  Prioridad:         16
-  Programa:          Main
-```
-
----
-
-## API para integración
-
-La unidad `uSysmacExtractor.pas` expone una API limpia con callbacks:
-
-```pascal
-uses uSysmacExtractor;
-
-var
-  Opciones: TOpcionesExtraccion;
-  Resultado: TResultadoExtraccion;
-begin
-  Opciones := OpcionesTodas;
-  // Desactivar ficheros no necesarios:
-  // Opciones.GenMapaIO_CSV := False;
-
-  ExtraerDatosSysmac(
-    'C:\Proyecto.smc2',        // Archivo entrada
-    'C:\Salida\',              // Carpeta salida
-    Opciones,                  // Qué ficheros generar
-    Resultado,                 // Resultado (out)
-    procedure(const Msg: string)
-    begin
-      Writeln(Msg);            // Callback de log
-    end,
-    procedure(Porcentaje: Integer)
-    begin
-      ProgressBar.Position := Porcentaje;  // Callback de progreso
-    end
-  );
-
-  if Resultado.Exito then
-    Writeln('Variables: ', Resultado.NumVariables,
-            ' POUs: ', Resultado.NumPOUs);
-
-  Resultado.FicherosGenerados.Free;
-end;
-```
-
-### Tipos principales
-
-| Tipo | Descripción |
-|------|-------------|
-| `TOpcionesExtraccion` | 8 flags booleanos para seleccionar ficheros de salida |
-| `TResultadoExtraccion` | Contadores, lista de ficheros generados, config PLC, estado |
-| `TPOUInfo` | POU completo: nombre, tipo, variables locales, código ST |
-| `TVarSysmac` | Variable global: nombre, tipo, dirección, scope, comentario |
-| `TPLCConfig` | Configuración del PLC: modelo, red, tarea, proyecto |
-| `TLogCallback` | `reference to procedure(const Msg: string)` |
-| `TProgressCallback` | `reference to procedure(Porcentaje: Integer)` |
-
----
-
-## Compatibilidad probada
-
-| PLC | Sysmac Studio | Estado |
-|-----|---------------|--------|
-| NX1P2-9024DT1 | 1.49+ | ✅ Verificado |
-| Serie NJ501 | 1.40+ | ✅ Compatible |
-
-El formato `.smc2` es consistente entre versiones de Sysmac Studio. Proyectos con Ladder, Structured Text y Ladder+InlineST mixto son soportados.
-
----
-
-## Limitaciones conocidas
-
-- **Secciones Ladder puro**: Se extraen las conexiones de FBs y el código InlineST embebido, pero la lógica de contactos/bobinas se representa como conexiones, no como diagrama visual
-- **FBD**: Similar a Ladder — se extraen conexiones pero no el layout gráfico
-- **Motion/Axes**: Se detecta la configuración de ejes pero no se extraen los perfiles de movimiento
-- **Datos de cam**: Referenciados pero no extraídos en detalle
-- **Archivos protegidos**: Si el proyecto tiene contraseña de protección, no se puede abrir el ZIP
-
----
-
-## Historial de versiones
-
-### v2.1 (actual)
-- Interfaz gráfica VCL con drag & drop y barra de progreso
-- Resolución determinista de POUs vía fichero `.oem`
-- Extracción de interfaces compiladas (`.cxif2`) del ZIP anidado
-- Separación en unidad reutilizable (`uSysmacExtractor.pas`)
-- Versión consola y GUI desde el mismo código fuente
-- Selección individual de ficheros a generar
-
-### v2.0
-- Declaraciones IEC 61131-3 (VAR_INPUT/VAR_OUTPUT/VAR) antes de cada POU
-- Cross-referencia SLWD↔ST por matching de nombres de variable
-- Generación de `Estructura_POUs.txt`
-
-### v1.0
-- Extracción básica: variables CSV, código ST, DUTs, mapa I/O, config PLC
-
----
-
-## Licencia
-
-MIT License — ver [LICENSE](LICENSE).
-
----
-
-## Autor
-
-Desarrollado para la extracción y documentación de proyectos de automatización industrial con PLCs Omron serie NX/NJ.
+El XML se ha validado contra el esquema oficial, incluyendo un FB real del
+corpus. **Importación, compilación y simulación en Sysmac pendientes.**
+No reconstruye tareas, configuración de red ni mapa I/O; no es un proyecto completo.
+Los cuerpos `.st` separados no se sincronizan automáticamente con el JSON.
+
+Ver [guía completa del exportador](Documentation/Exportador_XML.md),
+[muestra sintética](Samples/IEC61131-10/README.md) y
+[entrega para revisión con Claude Code](Documentation/Revision_Claude_Code.md).
+
+## API y arquitectura
+
+- `Source/uSysmacExtractor.pas`: lectura, resolución, extracción y salidas TXT/CSV.
+- `Source/uSysmacAnalysis.pas`: paquete estructurado y análisis léxico.
+- `Source/uMainForm.pas` / `.dfm`: interfaz gráfica.
+- `Source/ExtraerSysmac.dpr` / `ExtraerSysmacGUI.dpr`: entradas CLI y GUI.
+- `Tools/`: compilación, comparación, vigilancia y exportación XML experimental.
+- `Tests/test_*.py`: pruebas de comportamiento de los ejecutables y del flujo.
+
+La API principal es `ExtraerDatosSysmac(Archivo, Carpeta, Opciones, Resultado,
+LogCB, ProgCB)`. Inicializar opciones con `OpcionesTodas`. El resultado incluye
+contadores, configuración, `Exito`, `MensajeError`, `Avisos`, `Parcial` y la lista
+de archivos generados. El llamador debe liberar `Resultado.FicherosGenerados`
+también tras un error, y antes de reutilizar el mismo resultado para otra llamada.
+Los callbacks se ejecutan síncronamente en el hilo del llamador.
+
+## Límites actuales
+
+- El análisis es léxico: no compila IEC, prueba equivalencia ni calcula tiempos de ciclo.
+- Ladder/FBD conserva JSON original y pines FB; no reconstruye toda la ejecución.
+- Los ST exportados son cuerpos, no POUs importables. El TXT es documentación.
+- DUT se centra en STRUCT; no se garantiza cobertura de todos los tipos propietarios.
+- El formato XML antiguo de Sysmac no se lee: si salen 0 variables, no usar el resultado.
+- Motion, cam, Safety, HMI y bibliotecas protegidas no tienen extracción completa.
+- Proyectos con POUs homónimos de varios controladores/namespaces requieren revisión;
+  los nombres repetidos detectados en OEM producen avisos.
+- No modifica `.smc2`, importa cambios, compila en Sysmac ni transfiere al PLC.
+- La GUI sigue usando extracción síncrona; evita cierre y cambios de archivo durante
+  el proceso, pero no ofrece cancelación ni trabajo en segundo plano.
+
+Ver [CHANGELOG.md](CHANGELOG.md). Licencia [MIT](LICENSE).

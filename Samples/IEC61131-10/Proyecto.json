@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "input_sha256": "synthetic-not-a-smc2",
+  "extraction_warnings": [],
+  "pous": [
+    {
+      "name": "FB_Test",
+      "kind": "FUNCTION_BLOCK",
+      "return_type": "",
+      "declarations": [
+        {
+          "name": "Enable",
+          "type": "BOOL",
+          "scope": "VAR_INPUT"
+        },
+        {
+          "name": "Result",
+          "type": "REAL",
+          "scope": "VAR_OUTPUT"
+        },
+        {
+          "name": "State",
+          "type": "INT",
+          "scope": "VAR",
+          "retain": true,
+          "initial_value": "0",
+          "comment": "á & <estado>"
+        },
+        {
+          "name": "Buffer",
+          "type": "ARRAY[-2..2, 0..1] OF REAL",
+          "scope": "VAR"
+        },
+        {
+          "name": "Counter",
+          "type": "DINT",
+          "scope": "VAR_IN_OUT"
+        },
+        {
+          "name": "Limit",
+          "type": "REAL",
+          "scope": "VAR",
+          "read_only": true,
+          "initial_value": "1.0"
+        }
+      ]
+    },
+    {
+      "name": "FC_Double",
+      "kind": "FUNCTION",
+      "return_type": "REAL",
+      "declarations": [
+        {
+          "name": "Value",
+          "type": "REAL",
+          "scope": "VAR_INPUT"
+        }
+      ]
+    },
+    {
+      "name": "Main",
+      "kind": "PROGRAM",
+      "return_type": "",
+      "declarations": [
+        {
+          "name": "Filter",
+          "type": "FB_Test",
+          "scope": "VAR"
+        },
+        {
+          "name": "Shared",
+          "type": "BOOL",
+          "scope": "VAR_EXTERNAL"
+        },
+        {
+          "name": "Count",
+          "type": "DINT",
+          "scope": "VAR"
+        }
+      ]
+    }
+  ],
+  "source_sections": [
+    {
+      "pou": "FB_Test",
+      "name": "Body",
+      "language": "ST",
+      "order": 0,
+      "guid": "guid-test",
+      "code": "IF Enable THEN\n Result := Limit;\n Counter := Counter + 1;\nEND_IF;"
+    },
+    {
+      "pou": "FC_Double",
+      "name": "Body",
+      "language": "ST",
+      "order": 1,
+      "code": "FC_Double := Value * 2.0;"
+    },
+    {
+      "pou": "Main",
+      "name": "Body",
+      "language": "ST",
+      "order": 2,
+      "code": "Filter(Enable := Shared, Counter := Count);"
+    }
+  ],
+  "variables": [
+    {
+      "name": "Shared",
+      "type": "BOOL",
+      "scope": "VAR_GLOBAL",
+      "address": "%IX0.1"
+    }
+  ],
+  "data_types": []
+}

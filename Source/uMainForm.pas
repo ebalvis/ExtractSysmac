@@ -3,7 +3,7 @@ unit uMainForm;
 interface
 
 uses
-  Winapi.Windows, Winapi.Messages, Winapi.ShellAPI, System.SysUtils, System.Classes, System.Diagnostics, Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls,
+  Winapi.Windows, Winapi.Messages, Winapi.ShellAPI, System.SysUtils, System.Classes, System.Diagnostics, System.UITypes, Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls,
   Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.FileCtrl,System.IOUtils, uSysmacExtractor;
 
 type
@@ -32,6 +32,9 @@ type
     StatusBar: TStatusBar;
     dlgAbrir: TOpenDialog;
     chkCreaCarpeta: TCheckBox;
+    chkAnalisis: TCheckBox;
+    procedure chkCreaCarpetaClick(Sender: TObject);
+    procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure btnExaminarClick(Sender: TObject);
@@ -68,7 +71,7 @@ begin
   FExtrayendo := False;
   FCarpetaSalida := '';
   DragAcceptFiles(Handle, True);
-  memoLog.Lines.Add('ExtraerSysmac v2.1 - Extractor de proyectos Sysmac Studio');
+  memoLog.Lines.Add('ExtraerSysmac v2.3 - Extractor y analisis de proyectos Sysmac Studio');
   memoLog.Lines.Add('Resolucion OEM determinista + Interfaces compiladas (.cxif2)');
   memoLog.Lines.Add(StringOfChar('-', 65));
   memoLog.Lines.Add('');
@@ -89,13 +92,16 @@ end;
 
 procedure TfrmMain.AceptarDragDrop(var Msg: TWMDropFiles);
 var
-  Buf: array[0..MAX_PATH] of Char;
+  Longitud: UINT;
   Ruta: string;
 begin
   try
-    if DragQueryFile(Msg.Drop, 0, Buf, MAX_PATH) > 0 then
+    if FExtrayendo then Exit;
+    Longitud := DragQueryFile(Msg.Drop, 0, nil, 0);
+    if Longitud > 0 then
     begin
-      Ruta := Buf;
+      SetLength(Ruta, Longitud);
+      DragQueryFile(Msg.Drop, 0, PChar(Ruta), Longitud + 1);
       if SameText(ExtractFileExt(Ruta), '.smc2') then
         CargarArchivo(Ruta)
       else
@@ -111,11 +117,22 @@ begin
   edtArchivo.Text := Ruta;
   FCarpetaSalida := ExtractFilePath(Ruta);
   if chkCreaCarpeta.Checked then
-    FCarpetaSalida := FCarpetaSalida + '\' + ChangeFileExt(ExtractFileName(Ruta),'');
+    FCarpetaSalida := TPath.Combine(FCarpetaSalida, ChangeFileExt(ExtractFileName(Ruta), ''));
   edtCarpeta.Text := FCarpetaSalida;
   StatusBar.Panels[0].Text := 'Archivo cargado';
   StatusBar.Panels[1].Text := ExtractFileName(Ruta);
   Log('Archivo seleccionado: ' + Ruta);
+end;
+
+procedure TfrmMain.chkCreaCarpetaClick(Sender: TObject);
+begin
+  if (not FExtrayendo) and (edtArchivo.Text <> '') then
+    CargarArchivo(edtArchivo.Text);
+end;
+
+procedure TfrmMain.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := not FExtrayendo;
 end;
 
 // ---------------------------------------------------------------------------
@@ -159,6 +176,7 @@ begin
   chkEstructuraPOUs.Checked := Estado;
   chkConexionesFB.Checked := Estado;
   chkConfigPLC.Checked := Estado;
+  chkAnalisis.Checked := Estado;
 end;
 
 // ---------------------------------------------------------------------------
@@ -186,6 +204,8 @@ begin
   gbOpciones.Enabled := Hab;
   edtArchivo.Enabled := Hab;
   edtCarpeta.Enabled := Hab;
+  chkCreaCarpeta.Enabled := Hab;
+  btnAbrirCarpeta.Enabled := Hab and System.SysUtils.DirectoryExists(FCarpetaSalida);
   if Hab then
     btnExtraer.Caption := 'Extraer proyecto'
   else
@@ -202,6 +222,7 @@ begin
   Result.GenEstructuraPOUs := chkEstructuraPOUs.Checked;
   Result.GenConexionesFB := chkConexionesFB.Checked;
   Result.GenConfigPLC := chkConfigPLC.Checked;
+  Result.GenAnalisis := chkAnalisis.Checked;
 end;
 
 // ---------------------------------------------------------------------------
@@ -222,8 +243,11 @@ begin
     MessageDlg('El archivo no existe: ' + edtArchivo.Text, mtError, [mbOK], 0);
     Exit;
   end;
+  FCarpetaSalida := Trim(edtCarpeta.Text);
   if FCarpetaSalida = '' then
     FCarpetaSalida := ExtractFilePath(edtArchivo.Text);
+  FCarpetaSalida := ExpandFileName(FCarpetaSalida);
+  edtCarpeta.Text := FCarpetaSalida;
 
   EjecutarExtraccion;
 end;
@@ -234,6 +258,7 @@ var
   Opciones: TOpcionesExtraccion;
 begin
   FExtrayendo := True;
+  try
   HabilitarControles(False);
   memoLog.Lines.Add('');
   memoLog.Lines.Add(StringOfChar('=', 65));
@@ -246,7 +271,6 @@ begin
 
   Opciones := ObtenerOpciones;
   Cronometro := TStopwatch.StartNew;
-  TDirectory.CreateDirectory(FCarpetaSalida) ;
 
   try
     ExtraerDatosSysmac(edtArchivo.Text, FCarpetaSalida, Opciones, FResultado,
@@ -268,7 +292,11 @@ begin
       Log(Format('Ficheros generados: %d', [FResultado.FicherosGenerados.Count]));
       MostrarResumen;
       btnAbrirCarpeta.Enabled := True;
-      StatusBar.Panels[0].Text := 'Extraccion completada';
+      if FResultado.Parcial then
+        StatusBar.Panels[0].Text := Format('Completada con %d avisos', [Length(FResultado.Avisos)])
+      else
+        StatusBar.Panels[0].Text := 'Extraccion completada';
+      Log(Format('Avisos de extraccion: %d (ver paquete de analisis)', [Length(FResultado.Avisos)]));
       MessageDlg(Format('Extraccion completada en %.1f s' + sLineBreak + sLineBreak + 'Variables: %d' + sLineBreak + 'POUs: %d' + sLineBreak + 'DUTs: %d' + sLineBreak +
         'Puntos E/S: %d' + sLineBreak + 'Ficheros generados: %d', [Cronometro.Elapsed.TotalSeconds, FResultado.NumVariables, FResultado.NumPOUs, FResultado.NumDUTs, FResultado.NumIO,
         FResultado.FicherosGenerados.Count]), mtInformation, [mbOK], 0);
@@ -291,8 +319,10 @@ begin
     end;
   end;
 
-  FExtrayendo := False;
-  HabilitarControles(True);
+  finally
+    FExtrayendo := False;
+    HabilitarControles(True);
+  end;
 end;
 
 procedure TfrmMain.MostrarResumen;

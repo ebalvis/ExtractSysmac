@@ -94,3 +94,8 @@ Estructuras_Datos.txt
 Mapa_IO_Hardware.txt
 Mapa_IO_Hardware.csv
 Variables_Sysmac.csv
+
+# Paquetes estructurados regenerables y cache Python
+Analisis/
+__pycache__/
+*.pyc
